@@ -323,7 +323,7 @@ class moduleImap(Content):  # , Queue):
                         # If the list of messages is too long it won't work
                         flag = "\\Deleted"
                         result = M.store(msgs, "+FLAGS", flag)
-                        msgLog = "Result: {result}"
+                        msgLog = f"Result: {result}"
                         logMsg(msgLog, 2, False)
                         if result[0] == "OK":
                             msgLog = "%s: %d messages have been deleted." % (msgTxt, i)
@@ -1527,17 +1527,17 @@ class moduleImap(Content):  # , Queue):
 
                 flag = "\\Deleted"
                 result = M.store(chunk_str, "+FLAGS", flag)
-                msgLog = "Result: {result}"
+                msgLog = f"Result: {result}"
                 logMsg(msgLog, 2, False)
                 if result[0] != "OK":
-                    print("Failed to delete chunk!")
+                    logMsg("Failed to delete chunk!",2, False)
                     self.res_dict["success"] = False
                     self.res_dict[
                         "error_message"
                     ] += f"Failed to delete chunk: {result}. "
                     all_messages_moved_and_deleted = False
                 else:
-                    print(f"Chunk deleted")
+                    logMsg(f"Chunk deleted", 2, False)
 
             except imaplib.IMAP4.error as e:
                 self.report("", e, "", sys.exc_info())
