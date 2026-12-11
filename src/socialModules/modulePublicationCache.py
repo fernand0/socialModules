@@ -25,6 +25,7 @@ from socialModules.configMod import DATADIR
 class PublicationCache:
     DEFAULT_PUBLICATION_SERVICES = (
         "smtp",
+        "instapaper",
         "tumblr",
         "linkedin",
         "mastodon",
@@ -316,7 +317,7 @@ class PublicationCache:
                 services.
 
         Returns:
-            list: Status dictionaries, ordered by source publication date.
+            list: Status dictionaries in cache publication order.
         """
         if publication_date is None:
             report_date = datetime.now().date()

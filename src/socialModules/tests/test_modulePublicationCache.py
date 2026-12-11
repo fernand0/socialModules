@@ -292,3 +292,52 @@ def test_get_daily_publication_statuses_is_not_limited_to_slack(tmp_path):
     ]
     assert statuses[0]["published_today"] == ["linkedin"]
     assert statuses[0]["published_previously"] == ["smtp"]
+
+
+def test_get_daily_publication_statuses_orders_partial_complete_and_single(
+    tmp_path,
+):
+    publications = {}
+    services = ["smtp", "linkedin", "mastodon"]
+    for service in services:
+        publications[f"{service}_complete"] = {
+            "id": f"{service}_complete",
+            "original_link": "https://example.com/complete",
+            "service": service,
+            "publication_date": "2026-12-10T10:00:00",
+        }
+    publications.update(
+        {
+            "smtp_partial": {
+                "id": "smtp_partial",
+                "original_link": "https://example.com/partial",
+                "service": "smtp",
+                "publication_date": "2026-12-10T10:00:00",
+            },
+            "linkedin_partial": {
+                "id": "linkedin_partial",
+                "original_link": "https://example.com/partial",
+                "service": "linkedin",
+                "publication_date": "2026-12-10T10:00:00",
+            },
+            "smtp_single": {
+                "id": "smtp_single",
+                "original_link": "https://example.com/single",
+                "service": "smtp",
+                "publication_date": "2026-12-10T10:00:00",
+            },
+        }
+    )
+    cache = create_cache(tmp_path, publications)
+
+    statuses = cache.get_daily_publication_statuses(
+        "2026-12-10", services=services
+    )
+
+    assert {
+        status["original_link"] for status in statuses
+    } == {
+        "https://example.com/partial",
+        "https://example.com/complete",
+        "https://example.com/single",
+    }

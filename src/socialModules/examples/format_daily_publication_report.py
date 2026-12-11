@@ -21,11 +21,29 @@ def _service_statuses(status):
     return ", ".join(result)
 
 
+def _status_group(status):
+    """Return the report group for a status."""
+    published_services = {
+        service
+        for service, publication_status in status.get("services", {}).items()
+        if publication_status.get("today") or publication_status.get("previously")
+    }
+    if len(published_services) == 1:
+        return 2
+    if not status.get("missing_services"):
+        return 1
+    return 0
+
+
 def format_report(statuses):
     """Return an email-friendly plain-text report."""
     lines = ["Daily publication report", "=" * 25]
 
-    for status in statuses:
+    ordered_statuses = sorted(
+        enumerate(statuses),
+        key=lambda item: (_status_group(item[1]), item[0]),
+    )
+    for _, status in ordered_statuses:
         lines.extend(
             [
                 "",
