@@ -196,9 +196,11 @@ class moduleSlack(Content):  # , Queue):
 
         self.getClient().token = self.user_slack_token
         data = {"channel": theChan, "ts": idPost}
+        logMsg(f"Data request: {data}")
         result = self.getClient().api_call(
             "chat.delete", data=data
         )  # , channel=theChannel, ts=idPost)
+        logMsg(f"Result api: {result}")
 
         return result
 
