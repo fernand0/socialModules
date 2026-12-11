@@ -23,6 +23,14 @@ from socialModules.configMod import DATADIR
 
 
 class PublicationCache:
+    DEFAULT_PUBLICATION_SERVICES = (
+        "smtp",
+        "tumblr",
+        "linkedin",
+        "mastodon",
+        "blsk",
+    )
+
     def __init__(self, cache_file=None, timeout=10):
         """
         Initialize the publication cache
@@ -198,6 +206,100 @@ class PublicationCache:
             pub
             for pub in self.publications.values()
             if pub["original_link"] == original_link
+        ]
+
+    def get_publication_status(self, source_id, services=None):
+        """
+        Return publication status for the link belonging to a source entry.
+
+        A source entry, such as ``slack_1234567890``, is used to find the
+        original link. Subsequent entries for that same link are then grouped
+        by service. The presence of a cache entry means the publication call
+        succeeded; ``response_link`` may still be empty when the service does
+        not return a public URL.
+
+        Args:
+            source_id: ID of the source publication in the cache.
+            services: Services to check. Defaults to the supported fan-out
+                services.
+
+        Returns:
+            dict: Status information, or None when source_id is unknown.
+        """
+        source = self.get_publication(source_id)
+        if source is None:
+            return None
+
+        expected_services = tuple(services or self.DEFAULT_PUBLICATION_SERVICES)
+        expected_services = tuple(service.lower() for service in expected_services)
+        original_link = source.get("original_link")
+        related_publications = self.get_publications_by_original_link(original_link)
+
+        service_entries = {service: [] for service in expected_services}
+        for publication in related_publications:
+            publication_id = str(publication.get("id") or "")
+            service = (
+                publication_id.split("_", 1)[0].lower()
+                if "_" in publication_id
+                else ""
+            )
+            if not service:
+                service = str(publication.get("service") or "").lower()
+            if service in service_entries and publication.get("id") != source_id:
+                service_entries[service].append(publication)
+
+        published = {
+            service: bool(entries) for service, entries in service_entries.items()
+        }
+
+        return {
+            "source_id": source_id,
+            "original_link": original_link,
+            "published": any(published.values()),
+            "services": published,
+            "missing_services": [
+                service for service, is_published in published.items() if not is_published
+            ],
+            "publications": [
+                publication
+                for entries in service_entries.values()
+                for publication in entries
+            ],
+        }
+
+    def get_publication_statuses(self, source_service="slack", services=None):
+        """
+        Return publication statuses for all source entries of a service.
+
+        Args:
+            source_service: Service identifying source entries, usually Slack.
+            services: Services to check. Defaults to the supported fan-out
+                services.
+
+        Returns:
+            list: Status dictionaries, ordered by publication date descending.
+        """
+        source_service = source_service.lower()
+        source_publications = []
+        for publication in self.get_all_publications():
+            publication_id = str(publication.get("id") or "")
+            service = (
+                publication_id.split("_", 1)[0].lower()
+                if "_" in publication_id
+                else ""
+            )
+            if not service:
+                service = str(publication.get("service") or "").lower()
+            if service == source_service:
+                source_publications.append(publication)
+
+        return [
+            status
+            for status in (
+                self.get_publication_status(publication.get("id"), services)
+                for publication in source_publications
+            )
+            if status is not None
         ]
 
     def search_publications(self, query, field="title"):
@@ -689,6 +791,54 @@ class PublicationCache:
         else:
             print("Restoration cancelled")
 
+    def show_publication_status(self):
+        """Interactively show the publication status for a source entry."""
+        source_id = input(
+            "\nEnter source publication ID (for example slack_1234567890): "
+        ).strip()
+        if not source_id:
+            print("No source publication ID provided")
+            return
+
+        status = self.get_publication_status(source_id)
+        if status is None:
+            print(f"Publication not found: {source_id}")
+            return
+
+        print(f"\nOriginal link: {status['original_link']}")
+        print(f"Published to at least one service: {status['published']}")
+        print("\nService status:")
+        for service, published in status["services"].items():
+            print(f"  {service}: {'published' if published else 'not published'}")
+
+        if status["publications"]:
+            print("\nPublication entries:")
+            for publication in status["publications"]:
+                print(
+                    f"  {publication.get('id')}: "
+                    f"{publication.get('response_link') or 'No response link'}"
+                )
+
+    def show_publication_statuses(self):
+        """Interactively show publication status for all source entries."""
+        source_service = (
+            input("\nSource service (default: slack): ").strip().lower() or "slack"
+        )
+        statuses = self.get_publication_statuses(source_service)
+        if not statuses:
+            print(f"No publications found for source service: {source_service}")
+            return
+
+        print(f"\nPublication status for {len(statuses)} {source_service} entries:")
+        for status in statuses:
+            service_status = ", ".join(
+                f"{service}={'yes' if published else 'no'}"
+                for service, published in status["services"].items()
+            )
+            date = status['publications'][0]['publication_date'] if status['publications'] else ""
+            print(f"\n({date}) {status['source_id']}: {status['original_link']}")
+            print(f"  {service_status}")
+
 
 def interactive_menu():
     """Interactive menu for cache management"""
@@ -706,10 +856,12 @@ def interactive_menu():
         print("5. Clean cache")
         print("6. List backup files")
         print("7. Restore from backup")
+        print("8. Check publication status")
+        print("9. Check all publication statuses")
         print("0. Exit")
         print()
 
-        choice = input("Select option (0-7): ").strip()
+        choice = input("Select option (0-9): ").strip()
 
         if choice == "0":
             print("Goodbye!")
@@ -728,6 +880,10 @@ def interactive_menu():
             cache.list_backups()
         elif choice == "7":
             cache.interactive_restore()
+        elif choice == "8":
+            cache.show_publication_status()
+        elif choice == "9":
+            cache.show_publication_statuses()
         else:
             print("Invalid option. Please try again.")
 
@@ -787,10 +943,28 @@ def main():
             else:
                 print("Usage: python modulePublicationCache.py restore <backup_file>")
                 return 1
+        elif command == "status":
+            if len(sys.argv) > 2:
+                status = cache.get_publication_status(sys.argv[2])
+                if status is None:
+                    print(f"Publication not found: {sys.argv[2]}")
+                    return 1
+                print(json.dumps(status, indent=2, ensure_ascii=False))
+            else:
+                print(
+                    "Usage: python3 src/socialModules/modulePublicationCache.py "
+                    "status <source_id>"
+                )
+                return 1
+        elif command == "status-all":
+            source_service = sys.argv[2] if len(sys.argv) > 2 else "slack"
+            statuses = cache.get_publication_statuses(source_service)
+            print(json.dumps(statuses, indent=2, ensure_ascii=False))
         else:
             print(f"Unknown command: {command}")
             print(
-                "Available commands: info, stats, backup, export, clean, list-backups, restore, list-by-service"
+                "Available commands: info, stats, backup, export, clean, "
+                "list-backups, restore, list-by-service, status, status-all"
             )
             return 1
     else:

@@ -153,6 +153,24 @@ twitter_posts = cache.search_publications("twitter", field="service")
 blog_posts = cache.search_publications("myblog.com", field="original_link")
 ```
 
+### Check publication status
+
+Use the Slack/source publication ID to check which later services contain the
+same original link:
+
+```python
+status = cache.get_publication_status("slack_1234567890")
+
+print(status["published"])
+print(status["services"])
+print(status["missing_services"])
+```
+
+The default services checked are `smtp`, `tumblr`, `linkedin`, `mastodon`, and
+`blsk`. A cache entry counts as published even if its `response_link` is empty;
+the latter only means that the service did not provide a public response URL.
+Pass `services=["smtp", "linkedin"]` to check a smaller set.
+
 ### Data export
 
 ```python

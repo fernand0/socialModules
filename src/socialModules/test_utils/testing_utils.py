@@ -464,6 +464,51 @@ def test_cache_content(apiSrc):
         print(f"Error checking cache content: {e}")
 
 
+def test_publication_status(apiSrc):
+    """
+    Tests publication status for a source entry and its related services.
+
+    Args:
+        apiSrc: The API source object for the module.
+    """
+    print("\n=== Testing Publication Status ===")
+    try:
+        from socialModules.modulePublicationCache import PublicationCache
+
+        cache_file = input(
+            f"Cache file (default: {PublicationCache().cache_file}): "
+        ).strip()
+        cache = PublicationCache(cache_file or None)
+
+        source_id = input(
+            "Source publication ID (for example slack_1234567890): "
+        ).strip()
+        if not source_id:
+            print("No source publication ID provided")
+            return
+
+        status = cache.get_publication_status(source_id)
+        if status is None:
+            print(f"Publication not found: {source_id}")
+            return
+
+        print(f"\nOriginal link: {status['original_link']}")
+        print(f"Published to at least one service: {status['published']}")
+        print("\nService status:")
+        for service, published in status["services"].items():
+            print(f"  {service}: {'published' if published else 'not published'}")
+
+        if status["publications"]:
+            print("\nPublication entries:")
+            for publication in status["publications"]:
+                print(
+                    f"  {publication.get('id')}: "
+                    f"{publication.get('response_link') or 'No response link'}"
+                )
+    except Exception as e:
+        print(f"Error checking publication status: {e}")
+
+
 def test_select_post_by_position(apiSrc):
     """
     Tests selecting a specific post by its position from the social media platform.
