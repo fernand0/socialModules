@@ -242,6 +242,17 @@ class moduleSmtp(Content):  # , Queue):
         title = "Test Email from moduleSmtp"
         link = "https://example.com/test"
         comment = "This is a test email sent from the SMTP module."
+        text_file = input(
+            "Text file to send as the email body (leave empty for default): "
+        ).strip()
+
+        if text_file:
+            try:
+                with open(text_file, encoding="utf-8") as file_handle:
+                    comment = file_handle.read()
+            except OSError as error:
+                print(f"Could not read text file {text_file}: {error}")
+                return
 
         print("Sending email:")
         print(f"  Title: {title}")

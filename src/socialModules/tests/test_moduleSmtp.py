@@ -23,6 +23,36 @@ class TestModuleSmtp:
         self.smtp_module.port = "465"
         self.smtp_module.password = "test_password"
 
+    @patch("builtins.input", return_value="")
+    def test_basic_email_uses_default_content_when_file_is_empty(
+        self, mock_input
+    ):
+        api_src = MagicMock()
+
+        self.smtp_module._test_basic_email(api_src)
+
+        api_src.publishPost.assert_called_once_with(
+            "Test Email from moduleSmtp",
+            "https://example.com/test",
+            "This is a test email sent from the SMTP module.",
+        )
+        mock_input.assert_called_once()
+
+    @patch("builtins.input")
+    def test_basic_email_uses_selected_text_file(self, mock_input, tmp_path):
+        text_file = tmp_path / "email.txt"
+        text_file.write_text("Email body from a file.", encoding="utf-8")
+        mock_input.return_value = str(text_file)
+        api_src = MagicMock()
+
+        self.smtp_module._test_basic_email(api_src)
+
+        api_src.publishPost.assert_called_once_with(
+            "Test Email from moduleSmtp",
+            "https://example.com/test",
+            "Email body from a file.",
+        )
+
     @patch('smtplib.SMTP_SSL')
     def test_publish_api_post_with_title_and_link(self, mock_smtp):
         """Test publishApiPost with title and link arguments."""
