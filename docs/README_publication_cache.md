@@ -171,6 +171,25 @@ The default services checked are `smtp`, `tumblr`, `linkedin`, `mastodon`, and
 the latter only means that the service did not provide a public response URL.
 Pass `services=["smtp", "linkedin"]` to check a smaller set.
 
+For a nightly check, inspect the unique links published on a particular day.
+Each configured service is classified as published that day,
+published previously, or not published:
+
+```python
+statuses = cache.get_daily_publication_statuses("2026-12-10")
+for status in statuses:
+    print(status["original_link"])
+    print(status["published_today"])
+    print(status["published_previously"])
+    print(status["missing_services"])
+```
+
+The equivalent command-line report is:
+
+```bash
+python src/socialModules/modulePublicationCache.py daily-status 2026-12-10
+```
+
 ### Data export
 
 ```python

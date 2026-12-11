@@ -302,6 +302,112 @@ class PublicationCache:
             if status is not None
         ]
 
+    def get_daily_publication_statuses(self, publication_date=None, services=None):
+        """
+        Return status for each unique link published on a date.
+
+        Each service is classified independently as published on the requested
+        date, published before it, or not published in the cache.
+
+        Args:
+            publication_date: Date to inspect as ``YYYY-MM-DD``. Defaults to
+                today.
+            services: Services to check. Defaults to the supported fan-out
+                services.
+
+        Returns:
+            list: Status dictionaries, ordered by source publication date.
+        """
+        if publication_date is None:
+            report_date = datetime.now().date()
+        elif isinstance(publication_date, datetime):
+            report_date = publication_date.date()
+        else:
+            report_date = datetime.strptime(
+                str(publication_date)[:10], "%Y-%m-%d"
+            ).date()
+
+        all_publications = self.get_all_publications(reverse=False)
+        if services:
+            expected_services = tuple(service.lower() for service in services)
+        else:
+            expected_services = tuple(self.DEFAULT_PUBLICATION_SERVICES)
+        links = {}
+
+        for publication in all_publications:
+            publication_id = str(publication.get("id") or "")
+            service = (
+                publication_id.split("_", 1)[0].lower()
+                if "_" in publication_id
+                else ""
+            )
+            if not service:
+                service = str(publication.get("service") or "").lower()
+
+            date_value = str(publication.get("publication_date") or "")
+            if date_value[:10] != report_date.isoformat():
+                continue
+
+            original_link = publication.get("original_link")
+            if original_link and original_link not in links:
+                links[original_link] = publication
+
+        statuses = []
+        for original_link, source in links.items():
+            published_today = {service: False for service in expected_services}
+            published_previously = {service: False for service in expected_services}
+
+            for publication in self.get_publications_by_original_link(original_link):
+                publication_id = str(publication.get("id") or "")
+                service = (
+                    publication_id.split("_", 1)[0].lower()
+                    if "_" in publication_id
+                    else ""
+                )
+                if not service:
+                    service = str(publication.get("service") or "").lower()
+                if service not in published_today:
+                    continue
+
+                date_value = str(publication.get("publication_date") or "")
+                if date_value[:10] == report_date.isoformat():
+                    published_today[service] = True
+                elif date_value[:10] < report_date.isoformat():
+                    published_previously[service] = True
+
+            statuses.append(
+                {
+                    "source_id": source.get("id"),
+                    "original_link": original_link,
+                    "publication_date": report_date.isoformat(),
+                    "services": {
+                        service: {
+                            "today": published_today[service],
+                            "previously": published_previously[service],
+                        }
+                        for service in expected_services
+                    },
+                    "published_today": [
+                        service
+                        for service in expected_services
+                        if published_today[service]
+                    ],
+                    "published_previously": [
+                        service
+                        for service in expected_services
+                        if published_previously[service]
+                    ],
+                    "missing_services": [
+                        service
+                        for service in expected_services
+                        if not published_today[service]
+                        and not published_previously[service]
+                    ],
+                }
+            )
+
+        return statuses
+
     def search_publications(self, query, field="title"):
         """
         Search publications by text in a specific field
@@ -839,6 +945,40 @@ class PublicationCache:
             print(f"\n({date}) {status['source_id']}: {status['original_link']}")
             print(f"  {service_status}")
 
+    def show_daily_publication_statuses(self):
+        """Interactively show publication status for links published one day."""
+        publication_date = input(
+            "\nPublication date (YYYY-MM-DD, default: today): "
+        ).strip() or None
+        try:
+            statuses = self.get_daily_publication_statuses(publication_date)
+        except ValueError:
+            print("Invalid publication date; use YYYY-MM-DD")
+            return
+
+        report_date = publication_date or datetime.now().date().isoformat()
+        if not statuses:
+            print(f"No links found for publication date: {report_date}")
+            return
+
+        print(
+            f"\nPublication status for {len(statuses)} links on {report_date}:"
+        )
+        for status in statuses:
+            print(f"\n{status['original_link']}")
+            service_status = []
+            for service, publication_status in status["services"].items():
+                if publication_status["today"] and publication_status["previously"]:
+                    state = "today+previously"
+                elif publication_status["today"]:
+                    state = "today"
+                elif publication_status["previously"]:
+                    state = "previously"
+                else:
+                    state = "missing"
+                service_status.append(f"{service}={state}")
+            print(f"  {', '.join(service_status)}")
+
 
 def interactive_menu():
     """Interactive menu for cache management"""
@@ -858,10 +998,11 @@ def interactive_menu():
         print("7. Restore from backup")
         print("8. Check publication status")
         print("9. Check all publication statuses")
+        print("10. Check daily publication statuses")
         print("0. Exit")
         print()
 
-        choice = input("Select option (0-9): ").strip()
+        choice = input("Select option (0-10): ").strip()
 
         if choice == "0":
             print("Goodbye!")
@@ -884,6 +1025,8 @@ def interactive_menu():
             cache.show_publication_status()
         elif choice == "9":
             cache.show_publication_statuses()
+        elif choice == "10":
+            cache.show_daily_publication_statuses()
         else:
             print("Invalid option. Please try again.")
 
@@ -960,11 +1103,21 @@ def main():
             source_service = sys.argv[2] if len(sys.argv) > 2 else "slack"
             statuses = cache.get_publication_statuses(source_service)
             print(json.dumps(statuses, indent=2, ensure_ascii=False))
+        elif command == "daily-status":
+            publication_date = sys.argv[2] if len(sys.argv) > 2 else None
+            try:
+                statuses = cache.get_daily_publication_statuses(publication_date)
+            except ValueError:
+                print("Usage: python3 src/socialModules/modulePublicationCache.py "
+                      "daily-status [YYYY-MM-DD]")
+                return 1
+            print(json.dumps(statuses, indent=2, ensure_ascii=False))
         else:
             print(f"Unknown command: {command}")
             print(
                 "Available commands: info, stats, backup, export, clean, "
-                "list-backups, restore, list-by-service, status, status-all"
+                "list-backups, restore, list-by-service, status, status-all, "
+                "daily-status"
             )
             return 1
     else:
