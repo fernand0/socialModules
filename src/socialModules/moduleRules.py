@@ -664,19 +664,24 @@ class moduleRules:
         self.rules = final_rules
 
     def selectActionInteractive(self, apiSrc=None):
-        selActions = None
-        if apiSrc:
-            rule = apiSrc.src
-            selActions = self.rules[rule]
+        if not apiSrc or not hasattr(apiSrc, "src"):
+            print("No source rule selected.")
+            return None
+
+        selActions = self.rules.get(apiSrc.src, [])
+        if not selActions:
+            print("Selected rule has no actions. Aborting.")
+            return None
 
         print("Actions:")
         for i, act in enumerate(selActions):
             print(f"{i}) {act}")
         iAct = input("Which action? ")
-        # apiDst = self.readConfigDst("", selActions[int(iAct)], None, apiSrc)
-        # apiDst = self.readConfigDst(nameR_action, rule_action, rule_metadata, apiSrc)
-
-        return selActions[int(iAct)]
+        try:
+            return selActions[int(iAct)]
+        except (ValueError, IndexError):
+            print("Invalid selection. Aborting.")
+            return None
 
     def selectServiceInteractive(self):
         """
@@ -741,22 +746,41 @@ class moduleRules:
             # destination_account = self.getDestAction(apiDst.action)
 
             apiDst = self.readConfigDst("", action, self.more[apiSrc.src], apiSrc)
-            result_dict = self._initialize_result_dict(error_message="No post found", include_total=True)
+            result_dict = self._initialize_result_dict(
+                error_message="No post found", include_total=True
+            )
+            result_dict.update(
+                {
+                    "total": 1,
+                    "successful": 0,
+                    "failed": 1,
+                    "response_links": {},
+                    "errors": {},
+                }
+            )
             post = {"title": title, "link": link, "content": content}
             publication_res = apiDst.publishPost(api=apiSrc, post=post)
             logging.info(f"Pub Res: {publication_res}")
+            result_dict["publication_result"] = publication_res
             is_success = "Fail!" not in str(publication_res) and "failed!" not in str(
                 publication_res
             )
             result_dict["success"] = is_success
-            # results = (action,res)
             if is_success:
                 result_dict["error"] = None
                 result_dict["successful"] = 1
+                result_dict["failed"] = 0
                 result_dict["response_links"] = {
                     "item": publication_res,
                 }
-            resUpdate = apiDst.updateLastLink(apiSrc, link)
+            else:
+                result_dict["error"] = publication_res
+                result_dict["errors"] = {"item": publication_res}
+
+            resUpdate = None
+            if is_success:
+                resUpdate = apiDst.updateLastLink(apiSrc, link)
+                result_dict["link_updated"] = True
 
             # Use the unified publishing method
             # results = self.publish_to_multiple_destinations(
@@ -766,8 +790,7 @@ class moduleRules:
             #     content=content
             # )
             print(f"Res: {resUpdate}")
-            summary = result_dict  # self.get_publication_summary(results)
-            summary["failed"] = 0
+            summary = result_dict
             print(f"Summary: {summary}")
             print("\n--- Publication Summary ---")
             print(f"Total attempts: {summary['total']}")
@@ -807,18 +830,23 @@ class moduleRules:
 
     def selectRuleInteractive(self, service=None, title="", more_options=None):
         selRules = self.get_rules_for_services(service, stacklevel=3)
+        if not selRules:
+            print("No rules available for the selected service.")
+            return None
+
         iRul, src = select_from_list(selRules, title=title, more_options=more_options)
+        if not isinstance(iRul, int) or iRul < 0 or not src:
+            print("No rule selected. Aborting.")
+            return None
 
         logging.info(f"Selected rule: {iRul}. Rule {src}\n")
         print(f"\nSelected rule: {iRul}. Rule {src}\n")
         logging.debug(f"\nSelected more: {self.more}\n")
-        more = None
-        if src in self.more:
-            more = self.more[src]
+        more = self.more.get(src)
         apiSrc = self.readConfigSrc("", src, more)
         if not apiSrc:
-            apiSrc = src
-
+            print("Could not initialize the selected source. Aborting.")
+            return None
         return apiSrc
 
     def selectAction(self, name="", selector2="", selector3=""):
@@ -946,11 +974,15 @@ class moduleRules:
         modules = {"special": ["cache", "direct"], "regular": [], "other": ["service"]}
         # Initialized with some special services
         name = "module"
+        excluded_modules = {"tester"}
         for module in modulesFiles:
             if module.startswith(name):
                 # Preserve original case for camelCase modules like FilterManager
                 moduleName = module[len(name) : -3]
-                if moduleName.lower() not in [m.lower() for m in modules["special"]]:
+                if (
+                    moduleName.lower() not in [m.lower() for m in modules["special"]]
+                    and moduleName.lower() not in excluded_modules
+                ):
                     # We drop the 'module' and the '.py' parts
                     moduleName = moduleName[0].lower()+moduleName[1:]
                     modules["regular"].append(moduleName)

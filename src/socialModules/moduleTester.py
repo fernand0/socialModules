@@ -29,7 +29,6 @@ class ModuleTester:
         # Common setup logic, like initializing rules and selecting a rule
         logging.info("Start setup")
         import sys
-        from io import StringIO
 
         import socialModules.moduleRules
 
@@ -64,29 +63,32 @@ class ModuleTester:
             print(f"{i}) {rule_name} ({rule_type})")
 
         if not final_rules_with_type:
-            sel = int(input(f"Which rule to use? (0-{len(final_rules_with_type)-1}): "))
-            if sel < 0 or sel >= len(final_rules_with_type):
-                print("Invalid selection")
-                return False
+            print(f"No rules available for {name}.")
+            return False
 
         try:
             sel = int(input(f"Which rule to use? (0-{len(final_rules_with_type)-1}): "))
             if sel < 0 or sel >= len(final_rules_with_type):
                 print("Invalid selection")
+                return False
 
             selected_rule, rule_type = final_rules_with_type[sel]
-        except (ValueError, IndexError):
-            print("Invalid input, using first rule")
-            selected_rule, rule_type = final_rules_with_type[0]
+        except (ValueError, EOFError):
+            print("Invalid input")
+            return False
 
         print(f"Selected rule: {selected_rule} (Type: {rule_type})")
 
         try:
             if rule_type == "src":
                 print(f"Rule: {selected_rule}")
-                print(f"Actions: {rules.rules[selected_rule]}")
+                actions = rules.rules.get(selected_rule, [])
+                if not actions:
+                    print(f"Error: Rule '{selected_rule}' has no actions")
+                    return False
+                print(f"Actions: {actions}")
                 base_name = rules._get_filename_base(
-                    selected_rule, rules.rules[selected_rule][0]
+                    selected_rule, actions[0]
                 )
                 self.api_src = rules.readConfigSrc(
                     "", selected_rule, rules.more[selected_rule], base_name

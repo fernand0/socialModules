@@ -40,6 +40,12 @@ def test_missing_url(tmp_path, mock_rules_args):
         rules.checkRules(configFile=config_file)
 
 
+def test_get_services_excludes_tester():
+    rules = moduleRules()
+    rules.indent = ""
+    assert "tester" not in rules.getServices()["regular"]
+
+
 def test_valid_config(tmp_path, mock_rules_args):
     config_content = """
     [blog1]
@@ -144,6 +150,63 @@ def test_duplicate_destinations(tmp_path, mock_rules_args):
     # We expect a configuration error due to duplicate keys
     with pytest.raises(ConfigError):
         rules.checkRules(configFile=config_file)
+
+
+def test_interactive_publish_reports_failed_publication(monkeypatch, capsys):
+    rules = moduleRules()
+    api_src = MagicMock()
+    api_src.src = ("rss", "set", "source", "posts")
+    api_dst = MagicMock()
+    api_dst.publishPost.return_value = "Fail! simulated publication failure"
+    api_dst.updateLastLink.return_value = {"success": True}
+
+    rules.selectServiceInteractive = MagicMock(return_value="rss")
+    rules.selectRuleInteractive = MagicMock(return_value=api_src)
+    rules.selectActionInteractive = MagicMock(
+        return_value=("direct", "post", "telegram", "account")
+    )
+    rules.readConfigDst = MagicMock(return_value=api_dst)
+    rules.more = {api_src.src: {}}
+    answers = iter(("Title", "https://example.test/item", "Body"))
+    monkeypatch.setattr("builtins.input", lambda _prompt: next(answers))
+
+    rules.interactive_publish_with_rule()
+
+    output = capsys.readouterr().out
+    assert "Total attempts: 1" in output
+    assert "Successful publications: 0" in output
+    assert "Failed publications: 1" in output
+    assert "An error occurred during publication" not in output
+    api_dst.updateLastLink.assert_not_called()
+
+
+def test_select_action_interactive_rejects_empty_rule(capsys):
+    rules = moduleRules()
+    api_src = MagicMock()
+    api_src.src = ("rss", "set", "source", "posts")
+    rules.rules = {api_src.src: []}
+
+    assert rules.selectActionInteractive(api_src) is None
+    assert "no actions" in capsys.readouterr().out.lower()
+
+
+def test_select_action_interactive_rejects_invalid_selection(monkeypatch, capsys):
+    rules = moduleRules()
+    api_src = MagicMock()
+    api_src.src = ("rss", "set", "source", "posts")
+    rules.rules = {api_src.src: [("direct", "post", "telegram", "account")]}
+    monkeypatch.setattr("builtins.input", lambda _prompt: "9")
+
+    assert rules.selectActionInteractive(api_src) is None
+    assert "invalid selection" in capsys.readouterr().out.lower()
+
+
+def test_select_rule_interactive_handles_no_rules(capsys):
+    rules = moduleRules()
+    rules.get_rules_for_services = MagicMock(return_value=[])
+
+    assert rules.selectRuleInteractive(service="rss") is None
+    assert "no rules available" in capsys.readouterr().out.lower()
 
 
 def make_basic_rules(tmp_path, mock_rules_args):
