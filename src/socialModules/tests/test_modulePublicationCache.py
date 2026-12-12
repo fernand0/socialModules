@@ -45,12 +45,13 @@ def test_get_publication_status_groups_related_services(tmp_path):
     assert status["published"] is True
     assert status["services"] == {
         "smtp": True,
+        "instapaper": False,
         "tumblr": False,
         "linkedin": True,
         "mastodon": False,
         "blsk": False,
     }
-    assert status["missing_services"] == ["tumblr", "mastodon", "blsk"]
+    assert status["missing_services"] == ["instapaper", "tumblr", "mastodon", "blsk"]
     assert {publication["id"] for publication in status["publications"]} == {
         "smtp_1",
         "linkedin_1",
