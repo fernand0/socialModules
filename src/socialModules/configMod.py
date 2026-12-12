@@ -2,6 +2,7 @@
 import importlib
 import logging
 import os
+import shutil
 import sys
 import threading
 import urllib
@@ -361,10 +362,11 @@ def select_from_list(
             text_sel = f"Title: {title}"
         for i, elem in enumerate(options_sel):
             text_sel = f"{text_sel}\n{i}) {elem}"
-        resPopen = os.popen("stty size", "r").read()
-        rows, columns = resPopen.split()
-        logging.debug(f"Rows: {rows} Columns: {columns}")
-        if text_sel.count("\n") > int(rows) - 2:
+        terminal_size = shutil.get_terminal_size(fallback=(80, 24))
+        logging.debug(
+            f"Rows: {terminal_size.lines} Columns: {terminal_size.columns}"
+        )
+        if text_sel.count("\n") > terminal_size.lines - 2:
             click.echo_via_pager(text_sel)
         else:
             click.echo(text_sel)
