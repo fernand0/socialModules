@@ -33,6 +33,23 @@ def test_select_from_list_without_terminal_output(mock_prompt, mock_terminal_siz
     assert value == "first"
 
 
+@patch("socialModules.configMod.shutil.get_terminal_size")
+@patch("socialModules.configMod.click.prompt", return_value="1")
+def test_select_from_list_numeric_more_option_with_identifier(
+    mock_prompt, mock_terminal_size
+):
+    mock_terminal_size.return_value.lines = 24
+    mock_terminal_size.return_value.columns = 80
+
+    options = [{"name": "first"}]
+    selected, value = select_from_list(
+        options, identifier="name", more_options=["-None"]
+    )
+
+    assert selected == "-None"
+    assert value == "-None"
+
+
 # To test AttributeError, we would need to create a dummy module
 # without the expected class, which is more involved.
 # For now, we'll stick to testing ImportError.

@@ -724,10 +724,30 @@ class moduleRules:
             print("No action selected or API destination not found. Aborting.")
             return
 
-        # 4. Prompt for title and link
-        title = input("Enter title for publication: ")
-        link = input("Enter link for publication (optional): ")
-        content = input("Enter content for publication (optional): ")
+        apiSrc.setPosts()
+        posts = apiSrc.getPosts()
+        title = ""
+        if not posts:
+            print("No messages found in current folder.")
+        else:
+            # self.printList(posts, "Posts")
+            sel, src = select_from_list(
+                posts, "title", title="Posts", more_options=["None"]
+            )
+
+            if not (isinstance(sel, str) and "None" in sel):
+                post = posts[sel]
+                print(f"Post: {post}")
+                title = apiSrc.getPostTitle(post)
+                link = apiSrc.getPostLink(post)
+                content = ""
+                print(f"Title: {title} - Link: {link}")
+
+        if not title:
+            # 4. Prompt for title and link
+            title = input("Enter title for publication: ")
+            link = input("Enter link for publication (optional): ")
+            content = input("Enter content for publication (optional): ")
 
         if not title and not content:
             print("Title or content must be provided for publication. Aborting.")

@@ -340,10 +340,9 @@ def select_from_list(
                 if isinstance(el, dict)
                 else getattr(el, identifier)
             )
-            for el in options + more_options
+            for el in options
         ]
     else:
-        #print(f"Namesss: {options} - {more_options}")
         names = options + more_options if more_options else options
     sel = -1
     names_sel = names.copy()
@@ -392,7 +391,11 @@ def select_from_list(
         else:
             # Now we select the original number
             if int(sel) < len(options_sel):
-                sel = names.index(options_sel[int(sel)])
+                selected_option = options_sel[int(sel)]
+                if selected_option in names:
+                    sel = names.index(selected_option)
+                else:
+                    sel = selected_option
                 options_sel = []
             else:
                 options_sel = names_sel.copy()

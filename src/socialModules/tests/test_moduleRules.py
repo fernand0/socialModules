@@ -156,6 +156,7 @@ def test_interactive_publish_reports_failed_publication(monkeypatch, capsys):
     rules = moduleRules()
     api_src = MagicMock()
     api_src.src = ("rss", "set", "source", "posts")
+    api_src.getPosts.return_value = []
     api_dst = MagicMock()
     api_dst.publishPost.return_value = "Fail! simulated publication failure"
     api_dst.updateLastLink.return_value = {"success": True}
