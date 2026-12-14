@@ -732,7 +732,10 @@ class moduleRules:
         else:
             # self.printList(posts, "Posts")
             sel, src = select_from_list(
-                posts, "title", title="Posts", more_options=["None"]
+                posts,
+                identifier=apiSrc.getPostTitle,
+                title="Posts",
+                more_options=["None"],
             )
 
             if not (isinstance(sel, str) and "None" in sel):

@@ -329,19 +329,22 @@ def select_from_list(
         or (hasattr(options[0], "__slots__"))
         or hasattr(options[0], "name")
     ):
-        names = [
-            (
-                safe_get(
-                    el,
-                    [
-                        identifier,
-                    ],
+        if callable(identifier):
+            names = [identifier(el) for el in options]
+        else:
+            names = [
+                (
+                    safe_get(
+                        el,
+                        [
+                            identifier,
+                        ],
+                    )
+                    if isinstance(el, dict)
+                    else getattr(el, identifier)
                 )
-                if isinstance(el, dict)
-                else getattr(el, identifier)
-            )
-            for el in options
-        ]
+                for el in options
+            ]
     else:
         names = options + more_options if more_options else options
     sel = -1
@@ -352,7 +355,8 @@ def select_from_list(
         names_sel = [opt for opt in names if negation_selector not in opt]
     if more_options:
         names_sel.extend(more_options)
-    names_sel = list(reversed(list(dict.fromkeys(reversed(names_sel))))) # Keep last occurrence for duplicates, preserving order
+    names_sel = list(reversed(list(dict.fromkeys(reversed(names_sel)))))
+    # Keep last occurrence for duplicates, preserving order
     options_sel = names_sel.copy()
     click.echo(f"\n{title}")
     while options_sel and len(options_sel) > 1:
