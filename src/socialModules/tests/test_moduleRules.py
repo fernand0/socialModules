@@ -669,3 +669,36 @@ def test_has_publish_method_filters_image_and_caches_per_instance():
             ("publish", "rt"),
         }
         assert mock_get.call_count == 1
+
+
+def test_check_rules_preserves_services_and_supports_cache_source(
+    tmp_path, mock_rules_args
+):
+    config_file = make_config_file(
+        tmp_path,
+        "[blog1]\n"
+        "url = http://example.com\n"
+        "service = cache\n"
+        "posts = posts\n"
+        "direct = rss\n"
+        "rss = dst_user\n",
+    )
+    rules = moduleRules(args=mock_rules_args)
+    services = {
+        "special": ["cache", "direct"],
+        "regular": ["rss"],
+        "other": ["service"],
+    }
+    mock_cache_api = MagicMock()
+    with patch.object(rules, "getServices", return_value=services):
+        with patch("socialModules.moduleRules.getModule", return_value=mock_cache_api):
+            with patch.object(
+                rules, "hasSetMethods", return_value=[("set", "posts")]
+            ):
+                with patch.object(
+                    rules, "hasPublishMethod", return_value=[("publish", "post")]
+                ):
+                    rules.checkRules(configFile=config_file)
+
+    assert services["regular"] == ["rss"]
+    assert any(src[0] == "cache" for src in rules.rules)

@@ -21,11 +21,6 @@ from socialModules.configMod import (
     thread_local,
 )
 
-fileName = socialModules.__file__
-path = f"{os.path.dirname(fileName)}"
-
-sys.path.append(path)
-
 SET_TARGETS = frozenset({"posts", "drafts", "favs", "messages", "queue", "search"})
 SPECIAL_SERVICES = ("cache", "direct")
 OTHER_SERVICES = ("service",)
@@ -149,7 +144,6 @@ class moduleRules:
         self.indentPlus()
         services = self.getServices()
         logging.debug(f"{self.indent}Services: {services}")
-        services["regular"].append("cache")
 
         # Use sets to avoid duplicates and improve efficiency
         sources, sources_available, destinations = set(), set(), set()
@@ -313,9 +307,9 @@ class moduleRules:
             )
             return None, None, None
 
-        # Find matching service (case-insensitive)
+        # Find matching service (case-insensitive); cache is also valid as a source.
         theService = None
-        for svc in services["regular"]:
+        for svc in (*services["regular"], "cache"):
             if svc.lower() == section_service_name.lower():
                 theService = svc
                 break
