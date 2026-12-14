@@ -1385,7 +1385,7 @@ class moduleImap(Content):  # , Queue):
                 flagsM = data[0][0]
                 print("flags", flagsM)
                 if b"Deleted" not in flagsM:
-                    M.store(msgId, "-FLAGS", "\Seen")
+                    M.store(msgId, "-FLAGS", r"\Seen")
 
                     if typ == "OK":
                         message = data[0][1]
@@ -1398,7 +1398,7 @@ class moduleImap(Content):  # , Queue):
                         res = MD.append(folder, flags, None, message)
 
                         if res[0] == "OK":
-                            M.store(msgId, "+FLAGS", "\Seen")
+                            M.store(msgId, "+FLAGS", r"\Seen")
                 i = i + 1
             MD.close()
             MD.logout()
@@ -1415,7 +1415,7 @@ class moduleImap(Content):  # , Queue):
                 print("Message %d %s (%d)" % (i, msgId, lenM))
                 typ, data = M.fetch(msgId, "(FLAGS RFC822)")
                 flagsM = data[0][0]
-                M.store(msgId, "-FLAGS", "\Seen")
+                M.store(msgId, "-FLAGS", r"\Seen")
 
                 if typ == "OK":
                     print("flagsM %s" % flagsM)

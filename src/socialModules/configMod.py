@@ -58,12 +58,12 @@ if os.path.exists(LOGDIR) and not os.access(LOGDIR, os.W_OK):
     sys.stderr.write(f"Error: No write permissions for log directory {LOGDIR}\n")
 
 # Create and configure file handler
+file_handler = None
 try:
     file_handler = logging.FileHandler(f"{LOGDIR}/rssSocial.log")
     file_handler.setLevel(logging.DEBUG)
     file_handler.setFormatter(formatter)
     file_handler.addFilter(ContextFilter())
-    root_logger.addHandler(file_handler)
 except Exception as e:
     sys.stderr.write(f"Error setting up file handler: {e}\n")
 
@@ -74,7 +74,8 @@ console_handler.setFormatter(formatter)
 console_handler.addFilter(ContextFilter())
 
 # Add handlers to root logger
-root_logger.addHandler(file_handler)
+if file_handler is not None:
+    root_logger.addHandler(file_handler)
 root_logger.addHandler(console_handler)
 
 
