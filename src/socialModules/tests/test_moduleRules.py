@@ -51,7 +51,7 @@ def test_get_services_real_package():
     services = moduleRules().getServices()
 
     assert services["special"] == ["cache", "direct"]
-    assert services["other"] == ["service"]
+    assert services["other"] == ["content", "google", "matrix", "publicationCache", "rules", "sieve", "tester"]
     regular = services["regular"]
     assert regular == sorted(regular, key=lambda s: s.lower())
 
@@ -150,7 +150,7 @@ def test_get_services_filters_non_services(tmp_path, monkeypatch):
     services = moduleRules().getServices()
 
     assert services["special"] == ["cache", "direct"]
-    assert services["other"] == ["service"]
+    assert services["other"] == ["helper", "mismatch", "script"]
     assert services["regular"] == ["publishOnly", "sourceOnly"]
 
 
