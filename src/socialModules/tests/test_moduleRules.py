@@ -3,6 +3,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+import socialModules
 from socialModules.moduleRules import ConfigError, moduleRules
 
 
@@ -44,6 +45,113 @@ def test_get_services_excludes_tester():
     rules = moduleRules()
     rules.indent = ""
     assert "tester" not in rules.getServices()["regular"]
+
+
+def test_get_services_real_package():
+    services = moduleRules().getServices()
+
+    assert services["special"] == ["cache", "direct"]
+    assert services["other"] == ["service"]
+    regular = services["regular"]
+    assert regular == sorted(regular, key=lambda s: s.lower())
+
+    for excluded in (
+        "cache",
+        "direct",
+        "content",
+        "google",
+        "matrix",
+        "publicationCache",
+        "rules",
+        "sieve",
+        "tester",
+        "_skeleton",
+    ):
+        assert excluded not in regular
+
+    for expected in (
+        "blsk",
+        "filterManager",
+        "flickr",
+        "forum",
+        "gcalendar",
+        "gitter",
+        "gmail",
+        "html",
+        "imap",
+        "imdb",
+        "imgur",
+        "instapaper",
+        "linkedin",
+        "mastodon",
+        "medium",
+        "notes",
+        "reddit",
+        "rss",
+        "slack",
+        "smtp",
+        "telegram",
+        "tumblr",
+        "twitter",
+        "wordpress",
+    ):
+        assert expected in regular
+
+
+def test_get_services_filters_non_services(tmp_path, monkeypatch):
+    (tmp_path / "__init__.py").write_text("", encoding="utf-8")
+    (tmp_path / "moduleSourceOnly.py").write_text(
+        "import missing_optional_sdk\n"
+        "class moduleSourceOnly:\n"
+        "    def setApiPosts(self): pass\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "modulePublishOnly.py").write_text(
+        "class modulePublishOnly:\n"
+        "    def publishApiPost(self): pass\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "moduleCache.py").write_text(
+        "class moduleCache:\n"
+        "    def setApiPosts(self): pass\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "moduleMismatch.py").write_text(
+        "class moduleOther:\n"
+        "    def setPosts(self): pass\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "moduleHelper.py").write_text(
+        "class moduleHelper:\n"
+        "    def setClient(self): pass\n"
+        "    def publishApiImage(self): pass\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "module_skeleton.py").write_text(
+        "class moduleSkeleton:\n"
+        "    def setApiPosts(self): pass\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "moduleScript.py").write_text(
+        "def setPosts(): pass\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "module.py").write_text(
+        "class module:\n    def setPosts(self): pass\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "moduleIgnored.py~").write_text(
+        "class moduleIgnored:\n    def setPosts(self): pass\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "moduleDir.py").mkdir()
+
+    monkeypatch.setattr(socialModules, "__file__", str(tmp_path / "__init__.py"))
+    services = moduleRules().getServices()
+
+    assert services["special"] == ["cache", "direct"]
+    assert services["other"] == ["service"]
+    assert services["regular"] == ["publishOnly", "sourceOnly"]
 
 
 def test_valid_config(tmp_path, mock_rules_args):

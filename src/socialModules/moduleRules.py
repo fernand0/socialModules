@@ -1,8 +1,10 @@
+import ast
 import concurrent.futures
 import configparser
 import inspect
 import logging
 import os
+from pathlib import Path
 import random
 import sys
 import time
@@ -27,6 +29,49 @@ sys.path.append(path)
 hasSet = {}
 hasPublish = {}
 myModuleList = {}
+
+SET_TARGETS = frozenset({"posts", "drafts", "favs", "messages", "queue", "search"})
+SPECIAL_SERVICES = ("cache", "direct")
+OTHER_SERVICES = ("service",)
+
+
+def _extract_service_target(method_name, prefix):
+    """Extract normalized action target from a set* or publish* method name."""
+    api_prefix = f"{prefix}Api"
+    if method_name.startswith(api_prefix):
+        return method_name[len(api_prefix) :].lower()
+    if method_name.startswith(prefix):
+        return method_name[len(prefix) :].lower()
+    return ""
+
+
+def _is_service_method(method_name):
+    """Return True if method_name is a recognized source or publish endpoint."""
+    set_target = _extract_service_target(method_name, "set")
+    if set_target in SET_TARGETS:
+        return True
+    if method_name.startswith("publishApi"):
+        pub_target = _extract_service_target(method_name, "publish")
+        return bool(pub_target) and pub_target != "image"
+    return False
+
+
+def _is_service_module(file_path, raw_name):
+    """Check via AST that module<Service> exists and exposes set/publish methods."""
+    expected_class = f"module{raw_name[0].upper()}{raw_name[1:]}"
+    # Parse AST instead of importing so missing optional SDKs don't break discovery.
+    tree = ast.parse(
+        file_path.read_text(encoding="utf-8"),
+        filename=str(file_path),
+    )
+    for node in tree.body:
+        if isinstance(node, ast.ClassDef) and node.name == expected_class:
+            return any(
+                _is_service_method(member.name)
+                for member in node.body
+                if isinstance(member, (ast.FunctionDef, ast.AsyncFunctionDef))
+            )
+    return False
 
 
 class ConfigError(Exception):
@@ -945,10 +990,7 @@ class moduleRules:
                         target = method[len("setApi") :].lower()
                     elif myModule == f"module{service.capitalize()}":
                         target = method[len("set") :].lower()
-                    if target and (
-                        target.lower()
-                        in ["posts", "drafts", "favs", "messages", "queue", "search"]
-                    ):
+                    if target and (target.lower() in SET_TARGETS):
                         toAppend = (action, target)
                         if toAppend not in methods:
                             methods.append(toAppend)
@@ -989,30 +1031,37 @@ class moduleRules:
         return methods
 
     def getServices(self):
-        msgLog = f"{self.indent} Start getServices"
-        logMsg(msgLog, 2, False)
-        modulesFiles = os.listdir(path)
-        msgLog = f"{self.indent}  Path {path}"
-        logMsg(msgLog, 2, False)
-        modules = {"special": ["cache", "direct"], "regular": [], "other": ["service"]}
-        # Initialized with some special services
-        name = "module"
-        excluded_modules = {"tester"}
-        for module in modulesFiles:
-            if module.startswith(name):
-                # Preserve original case for camelCase modules like FilterManager
-                moduleName = module[len(name) : -3]
-                if (
-                    moduleName.lower() not in [m.lower() for m in modules["special"]]
-                    and moduleName.lower() not in excluded_modules
-                ):
-                    # We drop the 'module' and the '.py' parts
-                    moduleName = moduleName[0].lower()+moduleName[1:]
-                    modules["regular"].append(moduleName)
+        """Discover special, regular, and other social service modules."""
+        indent = getattr(self, "indent", "")
+        logMsg(f"{indent} Start getServices", 2, False)
+        pkg_dir = Path(socialModules.__file__).resolve().parent
+        logMsg(f"{indent}  Path {pkg_dir}", 2, False)
 
-        msgLog = f"{self.indent} End getServices"
-        logMsg(msgLog, 2, False)
-        return modules
+        special = list(SPECIAL_SERVICES)
+        special_lower = {s.lower() for s in special}
+        prefix = "module"
+        regular = []
+
+        for file_path in sorted(pkg_dir.glob(f"{prefix}*.py")):
+            if not file_path.is_file():
+                continue
+            raw_name = file_path.stem[len(prefix) :]
+            if (
+                not raw_name
+                or raw_name.startswith("_")
+                or raw_name.lower() in special_lower
+            ):
+                continue
+            if _is_service_module(file_path, raw_name):
+                # Preserve camelCase suffix (e.g. FilterManager -> filterManager).
+                regular.append(raw_name[0].lower() + raw_name[1:])
+
+        logMsg(f"{indent} End getServices", 2, False)
+        return {
+            "special": special,
+            "regular": regular,
+            "other": list(OTHER_SERVICES),
+        }
 
     def printDict(self, myList, title):
         print(f"{title}:")
