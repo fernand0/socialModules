@@ -23,7 +23,7 @@ from socialModules.configMod import (
 
 SET_TARGETS = frozenset({"posts", "drafts", "favs", "messages", "queue", "search"})
 SPECIAL_SERVICES = ("cache", "direct")
-OTHER_SERVICES = ("service",)
+#OTHER_SERVICES = ("service",)
 
 
 def _expected_module_name(service):
@@ -1048,6 +1048,7 @@ class moduleRules:
         special_lower = {s.lower() for s in special}
         prefix = "module"
         regular = []
+        other = []
 
         for file_path in sorted(pkg_dir.glob(f"{prefix}*.py")):
             if not file_path.is_file():
@@ -1062,12 +1063,14 @@ class moduleRules:
             if _is_service_module(file_path, raw_name):
                 # Preserve camelCase suffix (e.g. FilterManager -> filterManager).
                 regular.append(raw_name[0].lower() + raw_name[1:])
+            else:
+                other.append(raw_name[0].lower() + raw_name[1:])
 
         logMsg(f"{indent} End getServices", 2, False)
         return {
             "special": special,
             "regular": regular,
-            "other": list(OTHER_SERVICES),
+            "other": other,
         }
 
     def printDict(self, myList, title):
