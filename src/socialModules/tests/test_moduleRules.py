@@ -590,3 +590,82 @@ def test_execute_single_action_readConfigDst_fail(
     assert result["success"] is False
     assert "error" in result
     assert "client for" in result["error"] or "No execution" in result["error"]
+
+
+def test_has_set_and_publish_methods_when_module_unavailable():
+    rules = moduleRules()
+    with patch("socialModules.moduleRules.getModule", return_value=None):
+        assert rules.hasSetMethods("missing") == []
+        assert rules.hasPublishMethod("missing") == []
+
+
+def test_has_set_methods_inspects_own_and_api_methods():
+    class BaseContent:
+        def setPosts(self):
+            pass
+
+    BaseContent.setPosts.__module__ = "socialModules.moduleContent"
+
+    class FakeFilterManager(BaseContent):
+        def setDrafts(self):
+            pass
+
+        def setApiFavs(self):
+            pass
+
+        def setClient(self):
+            pass
+
+    FakeFilterManager.setDrafts.__module__ = "socialModules.moduleFilterManager"
+    FakeFilterManager.setApiFavs.__module__ = "socialModules.moduleFilterManager"
+    FakeFilterManager.setClient.__module__ = "socialModules.moduleFilterManager"
+
+    rules = moduleRules()
+    with patch(
+        "socialModules.moduleRules.getModule", return_value=FakeFilterManager()
+    ) as mock_get:
+        methods = rules.hasSetMethods("filterManager")
+        assert set(methods) == {("set", "drafts"), ("set", "favs")}
+        # Second call uses per-instance cache instead of calling getModule again.
+        assert set(rules.hasSetMethods("filterManager")) == {
+            ("set", "drafts"),
+            ("set", "favs"),
+        }
+        assert mock_get.call_count == 1
+
+    # Inherited setPosts from Content must not count when not overridden.
+    class InheritedOnly(BaseContent):
+        pass
+
+    other_rules = moduleRules()
+    with patch(
+        "socialModules.moduleRules.getModule", return_value=InheritedOnly()
+    ):
+        assert other_rules.hasSetMethods("smtp") == []
+
+
+def test_has_publish_method_filters_image_and_caches_per_instance():
+    class FakeService:
+        def publishApiPost(self):
+            pass
+
+        def publishApiImage(self):
+            pass
+
+        def publishApiRT(self):
+            pass
+
+        def publishPost(self):
+            pass
+
+    rules = moduleRules()
+    with patch(
+        "socialModules.moduleRules.getModule", return_value=FakeService()
+    ) as mock_get:
+        methods = rules.hasPublishMethod("twitter")
+        assert set(methods) == {("publish", "post"), ("publish", "rt")}
+        assert set(rules.hasPublishMethod("twitter")) == {
+            ("publish", "post"),
+            ("publish", "rt"),
+        }
+        assert mock_get.call_count == 1

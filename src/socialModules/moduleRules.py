@@ -26,13 +26,18 @@ path = f"{os.path.dirname(fileName)}"
 
 sys.path.append(path)
 
-hasSet = {}
-hasPublish = {}
-myModuleList = {}
-
 SET_TARGETS = frozenset({"posts", "drafts", "favs", "messages", "queue", "search"})
 SPECIAL_SERVICES = ("cache", "direct")
 OTHER_SERVICES = ("service",)
+
+
+def _expected_module_name(service):
+    """Return the module/class name matching configMod.getModule conventions."""
+    if not service:
+        return ""
+    if any(c.isupper() for c in service[1:]):
+        return f"module{service[0].upper()}{service[1:]}"
+    return f"module{service.capitalize()}"
 
 
 def _extract_service_target(method_name, prefix):
@@ -58,7 +63,7 @@ def _is_service_method(method_name):
 
 def _is_service_module(file_path, raw_name):
     """Check via AST that module<Service> exists and exposes set/publish methods."""
-    expected_class = f"module{raw_name[0].upper()}{raw_name[1:]}"
+    expected_class = _expected_module_name(raw_name)
     # Parse AST instead of importing so missing optional SDKs don't break discovery.
     tree = ast.parse(
         file_path.read_text(encoding="utf-8"),
@@ -101,6 +106,8 @@ class moduleRules:
             self.args = _DummyArgs()
         else:
             self.args = args
+        self._set_methods_cache = {}
+        self._publish_methods_cache = {}
 
     def indentPlus(self):
         if not hasattr(self, "indent"):
@@ -960,75 +967,81 @@ class moduleRules:
 
         return rules
 
-    def hasSetMethods(self, service):
+    def _inspect_service_methods(self, service, cache_attr, extract_entry):
+        """Inspect and cache service capability tuples on this rules instance."""
         self.indentPlus()
-        msgLog = f"{self.indent} Service {service} checking set methods"
-        logMsg(msgLog, 2, False)
-        methods = []
-        if service != "social":
-            if service in hasSet:
-                msgLog = f"{self.indent} Service {service} cached"
-                logMsg(msgLog, 2, False)
-                listMethods = hasSet[service]
+        try:
+            cache = self.__dict__.setdefault(cache_attr, {})
+            if service in cache:
+                logMsg(f"{self.indent} Service {service} cached", 2, False)
+                return list(cache[service])
+
+            if not service:
+                return []
+
+            cls_service = getModule(service, self.indent)
+            if cls_service is None:
+                return []
+
+            methods = []
+            for method in dir(cls_service):
+                if method.startswith("__"):
+                    continue
+                entry = extract_entry(cls_service, method)
+                if entry and entry not in methods:
+                    methods.append(entry)
+
+            cache[service] = methods
+            return list(methods)
+        finally:
+            self.indentLess()
+
+    def hasSetMethods(self, service):
+        """Return available ('set', target) tuples for the given service."""
+        indent = getattr(self, "indent", "")
+        logMsg(f"{indent} Service {service} checking set methods", 2, False)
+        expected_mod = _expected_module_name(service)
+
+        def extract_set(cls_service, method):
+            if "set" not in method:
+                return None
+            if "Api" in method:
+                target = _extract_service_target(method, "set")
             else:
-                clsService = getModule(service, self.indent)
-                listMethods = clsService.__dir__()
-                hasSet[service] = listMethods
+                try:
+                    member = getattr(cls_service, method, None)
+                except Exception:
+                    return None
+                member_mod = getattr(member, "__module__", "")
+                is_own = member_mod == expected_mod or member_mod.endswith(
+                    f".{expected_mod}"
+                )
+                target = _extract_service_target(method, "set") if is_own else ""
+            if target and target in SET_TARGETS:
+                return ("set", target)
+            return None
 
-            for method in listMethods:
-                if (not method.startswith("__")) and (method.find("set") >= 0):
-                    action = "set"
-                    target = ""
-                    # FIXME: indenting inside modules?
-                    try:
-                        myModule = eval(f"clsService.{method}.__module__")
-                        myModuleList[(service, method)] = myModule
-                    except:
-                        myModule = myModuleList[(service, method)]
-
-                    if method.find("Api") >= 0:
-                        target = method[len("setApi") :].lower()
-                    elif myModule == f"module{service.capitalize()}":
-                        target = method[len("set") :].lower()
-                    if target and (target.lower() in SET_TARGETS):
-                        toAppend = (action, target)
-                        if toAppend not in methods:
-                            methods.append(toAppend)
-        self.indentLess()
-        return methods
+        return self._inspect_service_methods(
+            service, "_set_methods_cache", extract_set
+        )
 
     def hasPublishMethod(self, service):
-        self.indentPlus()
-        msgLog = f"{self.indent} Start " f"Checking service publish methods"
-        logMsg(msgLog, 2, False)
-        if service in hasPublish:
-            msgLog = f"{self.indent}  Service {service} cached"
-            logMsg(msgLog, 2, False)
-            listMethods = hasPublish[service]
-        else:
-            clsService = getModule(service, self.indent)
-            # msgLog = f"{self.indent} Service cls: {clsService}"
+        """Return available ('publish', target) tuples for the given service."""
+        indent = getattr(self, "indent", "")
+        logMsg(f"{indent} Start Checking service publish methods", 2, False)
 
-            listMethods = clsService.__dir__()
-            hasPublish[service] = listMethods
+        def extract_publish(_cls_service, method):
+            if "publishApi" not in method:
+                return None
+            target = _extract_service_target(method, "publish")
+            if target and target != "image":
+                logMsg(f"{self.indent} Service target: {target}", 2, False)
+                return ("publish", target)
+            return None
 
-        methods = []
-        target = None
-        for method in listMethods:
-            if method.find("publish") >= 0:
-                action = "publish"
-                target = ""
-                if method.find("Api") >= 0:
-                    target = method[len("publishApi") :].lower()
-
-                if target and (target != "image"):
-                    msgLog = f"{self.indent} Service target: {target}"
-                    logMsg(msgLog, 2, False)
-                    toAppend = (action, target)
-                    if toAppend not in methods:
-                        methods.append(toAppend)
-        self.indentLess()
-        return methods
+        return self._inspect_service_methods(
+            service, "_publish_methods_cache", extract_publish
+        )
 
     def getServices(self):
         """Discover special, regular, and other social service modules."""
