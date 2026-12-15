@@ -128,12 +128,16 @@ class moduleRules:
         try:
             if not configFile:
                 configFile = ".rssBlogs"
-            # If it's an absolute path and exists, use it directly
-            if os.path.isabs(configFile) and os.path.exists(configFile):
-                config.read(configFile)
+            if os.path.isabs(configFile):
+                config_path = configFile
             else:
-                configFile = f"{CONFIGDIR}/{configFile}"
-                config.read(configFile)
+                config_path = f"{CONFIGDIR}/{configFile}"
+
+            loaded_files = config.read(config_path)
+            if not loaded_files:
+                raise ConfigError(
+                    f"Configuration file not found: {config_path}"
+                )
         except Exception as e:
             logMsg(
                 f"ERROR: Could not read configuration file: {e}",

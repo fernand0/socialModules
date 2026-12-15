@@ -42,6 +42,14 @@ def test_missing_url(tmp_path, mock_rules_args):
         rules.checkRules(configFile=config_file)
 
 
+def test_missing_config_file(tmp_path, mock_rules_args):
+    rules = moduleRules(args=mock_rules_args)
+    missing_file = tmp_path / ".rssBlogs"
+
+    with pytest.raises(ConfigError, match="Configuration file not found"):
+        rules.checkRules(configFile=str(missing_file))
+
+
 def test_get_services_excludes_tester():
     rules = moduleRules()
     rules.indent = ""
