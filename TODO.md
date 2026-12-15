@@ -1,14 +1,12 @@
 # TODO
 
-## Refactor `moduleRules._process_sources`
+## Remove `moduleRules` parser wrappers
 
-The method is roughly 100 lines long and currently combines:
+Configuration parsing now lives in `RuleConfigParser`, but `moduleRules`
+still exposes compatibility wrappers for the extracted private methods.
 
-- Resolving the configured service.
-- Initializing and configuring the service API.
-- Discovering supported source methods.
-- Selecting the source method for the requested post type.
-- Updating source and metadata collections.
+Remove the wrappers, including `_process_sources()`, after:
 
-Consider extracting helpers such as `_resolve_source_service`,
-`_initialize_source_api`, `_find_source_method`, and `_register_source`.
+- Migrating direct tests to `RuleConfigParser`.
+- Confirming there are no external callers of the private methods.
+- Removing the remaining compatibility wrappers and their tests.
