@@ -61,9 +61,8 @@ def test_check_rules_records_unexpected_section_errors(
     )
     rules = moduleRules(args=mock_rules_args)
 
-    with patch.object(
-        rules,
-        "_process_section",
+    with patch(
+        "socialModules.ruleConfig.RuleConfigParser.process_section",
         side_effect=RuntimeError("section failure"),
     ), patch.object(rules, "_finalize_rules"), patch.object(
         rules, "_set_available_and_rules"

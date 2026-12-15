@@ -70,93 +70,14 @@ class moduleRules:
         When strict is False, unexpected section errors are recorded in
         self.config_errors and processing continues with the remaining sections.
         """
-        RuleConfigParser(self).parse(
+        RuleConfigParser(
+            self,
+            module_loader=lambda service, indent="": getModule(service, indent),
+        ).parse(
             config_file=configFile,
             select=select,
             strict=strict,
         )
-
-    def _process_section(
-        self,
-        section,
-        config,
-        services,
-        sources,
-        sources_available,
-        more,
-        destinations,
-        temp_rules,
-        rulesNew,
-        rule_metadata,
-        implicit_rules,
-    ):
-        """
-        Processes a section of the configuration file, identifying sources and
-        destinations.  Validates the presence of required keys and data types.
-        """
-        # Robustly validate required keys and ensure they are not empty
-        required_keys = ["url", "service"]
-        section_dict = dict(config.items(section))
-        for key in required_keys:
-            if key not in section_dict or not section_dict[key].strip():
-                raise ConfigError(
-                    f"Missing required key '{key}' or it is empty in section [{section}]"
-                )
-        url = section_dict["url"]
-        msgLog = f"{self.indent} Url: {url}"
-        logMsg(msgLog, 1, self.args.verbose)
-        section_metadata = dict(config.items(section))
-        # Save the section name in section_metadata for traceability
-        section_metadata["section_name"] = section
-        toAppend, theService, api = self._process_sources(
-            section,
-            config,
-            services,
-            url,
-            section_metadata,
-            sources,
-            sources_available,
-            more,
-        )
-        fromSrv = toAppend
-        msgLog = f"{self.indent} We will append: {toAppend}"
-        logMsg(msgLog, 2, False)
-        if toAppend:
-            service = toAppend[0]
-        postsType = section_dict.get("posts", "posts")
-        self.indentPlus()
-        msgLog = f"{self.indent} Type: {postsType}"
-        logMsg(msgLog, 2, False)
-        if fromSrv:
-            fromSrv = (fromSrv[0], fromSrv[1], fromSrv[2], postsType)
-            if fromSrv not in rule_metadata:
-                rule_metadata[fromSrv] = section_metadata
-
-            # This is the fix:
-            # Ensure held rules are added to rulesNew even with no actions
-            if section_metadata.get("hold") == "yes":
-                if fromSrv not in rulesNew:
-                    rulesNew[fromSrv] = []
-
-            msgLog = f"{self.indent} Checking actions for {service}"
-            logMsg(msgLog, 1, False)
-            self._process_destinations(
-                section,
-                config,
-                service,
-                services,
-                fromSrv,
-                section_metadata,
-                api,
-                destinations,
-                temp_rules,
-                rule_metadata,
-                implicit_rules,
-            )
-        self._process_rule_keys(
-            section_metadata, services, fromSrv, rulesNew, rule_metadata
-        )
-        self.indentLess()
 
     def _process_sources(
         self,
@@ -169,109 +90,20 @@ class moduleRules:
         sources_available,
         more,
     ):
-        source_tuple = None
-        theService = None
-        api = None
-
-        # Determine the service name for this section
-        section_service_name = config[section].get("service")
-        if not section_service_name:
-            logMsg(
-                f"ERROR: No 'service' defined in section [{section}]",
-                3,
-                self.args.verbose,
-            )
-            source_tuple, theService, api = None, None, None
-        else:
-            # Find matching service (case-insensitive); cache is also valid as a source.
-            for svc in (*services["regular"], "cache"):
-                if svc.lower() == section_service_name.lower():
-                    theService = svc
-                    break
-
-        if section_service_name and not theService:
-            logMsg(
-                f"ERROR: Service '{section_service_name}' not found in regular services",
-                3,
-                self.args.verbose,
-            )
-            source_tuple, theService, api = None, None, None
-        elif theService:
-            # Process regular services
-            api = getModule(theService, self.indent)
-            if api is None:
-                logMsg(
-                    f"ERROR: Could not initialize service '{theService}' "
-                    f"for section [{section}]",
-                    3,
-                    self.args.verbose,
-                )
-                source_tuple, theService, api = None, theService, None
-            else:
-                api.setUrl(url)
-                if theService in config[section]:
-                    api.setService(theService, config.get(section, theService))
-                if theService in config[section]:
-                    api.setNick(config[section][theService])
-                else:
-                    api.setNick()
-
-                self.indentPlus()
-                methods = self.hasSetMethods(theService)
-                desired_posts_type = section_metadata.get("posts")
-
-                for method_action, method_target in methods:
-                    if not isinstance(method_action, str) or not isinstance(
-                        method_target, str
-                    ):
-                        logMsg(
-                            f"WARNING: Unexpected method in {theService}: {method_action, method_target}",
-                            2,
-                            self.args.verbose,
-                        )
-                        continue
-
-                    if (
-                        desired_posts_type
-                    ):  # If 'posts' is specified, find that specific method
-                        if desired_posts_type == method_target:
-                            source_tuple = (
-                                theService,
-                                method_action,
-                                api.getNick(),
-                                method_target,
-                            )
-                            break
-                    else:  # if method_target == "post": # If no 'posts' specified, default to 'post' method
-                        source_tuple = (
-                            theService,
-                            method_action,
-                            api.getNick(),
-                            method_target,
-                        )
-                        break
-
-                if source_tuple:
-                    if source_tuple not in sources:
-                        sources.add(source_tuple)
-                        more.append(section_metadata)  # Add metadata for the found source
-                else:
-                    # If no source_tuple was created, it means no suitable method was found
-                    logMsg(
-                        f"WARNING: No suitable source method found for service '{theService}' "
-                        f"with posts type '{desired_posts_type}' in section [{section}]",
-                        2,
-                        self.args.verbose,
-                    )
-                    # Add None to sources_available, to reflect that a source could not be formed
-                    # This might need further refinement depending on desired behavior for missing sources
-                    sources_available.add(None)
-
-                self.indentLess()
-                msgLog = f"{self.indent} Service: {theService}"
-                logMsg(msgLog, 1, self.args.verbose)
-
-        return source_tuple, theService, api
+        """Compatibility wrapper for source processing."""
+        return RuleConfigParser(
+            self,
+            module_loader=lambda service, indent="": getModule(service, indent),
+        ).process_sources(
+            section,
+            config,
+            services,
+            url,
+            section_metadata,
+            sources,
+            sources_available,
+            more,
+        )
 
     def _process_destinations(
         self,
@@ -287,310 +119,57 @@ class moduleRules:
         rule_metadata,
         implicit_rules,
     ):
-        """
-        Identifies and registers the destination services of a section.
-        Validates the presence of keys and types in the destinations.
-        Optimized for efficiency using sets.
-        """
-        hasSpecial = False
-        for serviceS in services["special"]:
-            toAppend = ""
-            if serviceS in config.options(section):
-                valueE = config.get(section, serviceS).split("\n")
-                for val in valueE:
-                    if val in config[section]:
-                        nick = config.get(section, val)
-                    else:
-                        nick = api.getNick() if api else ""
-                    url = "posts" if serviceS == "direct" else None
-                    toAppend = (serviceS, url, val, nick)
-                    if toAppend not in destinations:
-                        if "service" not in toAppend:
-                            destinations.add(toAppend)
-                    if toAppend:
-                        if fromSrv not in rule_metadata:
-                            rule_metadata[fromSrv] = section_metadata
-                        if fromSrv in temp_rules:
-                            if toAppend not in temp_rules[fromSrv]:
-                                temp_rules[fromSrv].append(toAppend)
-                        else:
-                            temp_rules[fromSrv] = [toAppend]
-                        if serviceS == "cache":
-                            hasSpecial = True
-        self.indentPlus()
-        for serviceD in services["regular"]:
-            if (
-                (serviceD == "cache")
-                or (serviceD == "xmlrpc")
-                or (fromSrv and serviceD == fromSrv[0])
-            ):
-                continue
-            toAppend = ""
-            if serviceD in config.options(section):
-                msgLog = f"{self.indent} Service {service} -> {serviceD} checking "
-                logMsg(msgLog, 2, False)
-
-                methods = self.hasPublishMethod(serviceD)
-                for method in methods:
-                    if not isinstance(method, tuple) or len(method) != 2:
-                        logMsg(
-                            f"WARNING: Unexpected method in {serviceD}: {method}",
-                            2,
-                            self.args.verbose,
-                        )
-                        continue
-                    mmethod = method[1] if method[1] else "post"
-                    toAppend = (
-                        "direct",
-                        mmethod,
-                        serviceD,
-                        config.get(section, serviceD),
-                    )
-                    if toAppend not in destinations:
-                        destinations.add(toAppend)
-                    if toAppend:
-                        if hasSpecial:
-                            nickSn = f"{toAppend[2]}@{toAppend[3]}"
-                            fromSrvSp = (
-                                "cache",
-                                (fromSrv[0], fromSrv[2]),
-                                nickSn,
-                                "posts",
-                            )
-                            implicit_rules.append((fromSrvSp, toAppend))
-                            if fromSrvSp not in rule_metadata:
-                                rule_metadata[fromSrvSp] = section_metadata
-                            if fromSrvSp in temp_rules:
-                                if toAppend not in temp_rules[fromSrvSp]:
-                                    temp_rules[fromSrvSp].append(toAppend)
-                            else:
-                                temp_rules[fromSrvSp] = [toAppend]
-                        else:
-                            if not (
-                                fromSrv[2] != toAppend[3]
-                                and fromSrv[3][:-1] != toAppend[1]
-                            ):
-                                if fromSrv not in rule_metadata:
-                                    rule_metadata[fromSrv] = section_metadata
-                                if fromSrv in temp_rules:
-                                    if toAppend not in temp_rules[fromSrv]:
-                                        temp_rules[fromSrv].append(toAppend)
-                                else:
-                                    temp_rules[fromSrv] = [toAppend]
-        self.indentLess()
+        """Compatibility wrapper for destination processing."""
+        return RuleConfigParser(self).process_destinations(
+            section,
+            config,
+            service,
+            services,
+            fromSrv,
+            section_metadata,
+            api,
+            destinations,
+            temp_rules,
+            rule_metadata,
+            implicit_rules,
+        )
 
     def _process_rule_keys(
         self, section_metadata, services, fromSrv, rulesNew, rule_metadata
     ):
-        """
-        Processes the section keys to build additional rules.
-        Validates the presence and type of required values.
-        """
-        msgLog = f"{self.indent} Processing services in more"
-        logMsg(msgLog, 2, False)
-        self.indentPlus()
-        msgLog = f"{self.indent} section_metadata: {section_metadata}"
-        logMsg(msgLog, 2, False)
-        self.indentPlus()
-        orig = None
-        dest = None
-        for key in section_metadata.keys():
-            service = section_metadata[key] if key == "service" else key
-            if not orig:
-                if service in services["special"]:
-                    msgLog = f"{self.indent} Service {service} special"
-                    logMsg(msgLog, 2, False)
-                    orig = service
-                elif service in services["regular"]:
-                    msgLog = f"{self.indent} Service {service} regular"
-                    logMsg(msgLog, 2, False)
-                    orig = service
-                else:
-                    msgLog = f"{self.indent} Service {service} not interesting"
-                    logMsg(msgLog, 2, False)
-            else:
-                msgLog = f"{self.indent} Service {service} not orig"
-                logMsg(msgLog, 2, False)
-                if (key in services["special"]) or (key in services["regular"]):
-                    if key == "cache":
-                        dest = key
-                    elif key == "direct":
-                        dest = key
-                    elif self.hasPublishMethod(key):
-                        if not dest:
-                            dest = "direct"
-                        destRuleNew = ""
-                        destRuleCache = ""
-                        fromCacheNew = ""
-                        if dest == "direct":
-                            destRule = (
-                                dest,
-                                "post",
-                                key,
-                                section_metadata.get(key, ""),
-                            )
-                        else:
-                            destRule = (
-                                dest,
-                                section_metadata.get("url", ""),
-                                key,
-                                section_metadata.get(key, ""),
-                            )
-                            destRuleNew = (
-                                dest,
-                                section_metadata.get("service", ""),
-                                ("direct", "post", key, section_metadata.get(key, "")),
-                                section_metadata.get("url", ""),
-                            )
-                            fromCacheNew = (
-                                "cache",
-                                section_metadata.get("service", ""),
-                                ("direct", "post", key, section_metadata.get(key, "")),
-                                section_metadata.get("url", ""),
-                            )
-                            destRuleCache = (
-                                "direct",
-                                "post",
-                                key,
-                                section_metadata.get(key, ""),
-                            )
-                            if fromCacheNew and destRuleCache:
-                                if fromCacheNew not in rulesNew:
-                                    rulesNew[fromCacheNew] = []
-                                rulesNew[fromCacheNew].append(destRuleCache)
-                                rule_metadata[fromCacheNew] = section_metadata
-                        self.indentPlus()
-                        msgLog = f"{self.indent} Rule: {orig} -> {key}({dest})"
-                        logMsg(msgLog, 2, False)
-                        self.indentPlus()
-                        msgLog = f"{self.indent} from Srv: {fromSrv}"
-                        logMsg(msgLog, 2, False)
-                        msgLog = f"{self.indent} dest Rule: {destRule}"
-                        logMsg(msgLog, 2, False)
-                        self.indentLess()
-                        self.indentLess()
-
-                        channels = (
-                            section_metadata["channel"].split(",")
-                            if "channel" in section_metadata
-                            else ["set"]
-                        )
-                        for chan in channels:
-                            if fromSrv and (destRuleNew or destRule):
-                                fromSrvN = (fromSrv[0], chan, fromSrv[2], fromSrv[3])
-                                if fromSrvN not in rulesNew:
-                                    rulesNew[fromSrvN] = []
-                                if destRuleNew:
-                                    rulesNew[fromSrvN].append(destRuleNew)
-                                else:
-                                    rulesNew[fromSrvN].append(destRule)
-                                rule_metadata[fromSrvN] = dict(section_metadata)
-                                if chan != "set":
-                                    rule_metadata[fromSrvN].update(
-                                        {"posts": chan, "channel": chan}
-                                    )
-
-        self.indentLess()
-        self.indentLess()
+        """Compatibility wrapper for rule-key processing."""
+        return RuleConfigParser(self).process_rule_keys(
+            section_metadata,
+            services,
+            fromSrv,
+            rulesNew,
+            rule_metadata,
+        )
 
     def _finalize_rules(
-        self, config, services, sources, sources_available, more, destinations, rulesNew
+        self,
+        config,
+        services,
+        sources,
+        sources_available,
+        more,
+        destinations,
+        rulesNew,
     ):
-
-        for src in sources_available:
-            if src:
-                if src not in rulesNew:
-                    rulesNew[src] = []
-                if src not in sources:
-                    sources.add(src)
-                    more.append({})
-
-        logMsg(f"Srcs: {list(sources)}", 2, self.args.verbose)
-        logMsg(f"SrcsA: {list(sources_available)}", 2, self.args.verbose)
-        self.indent = f"{self.indent} Destinations:"
-        for dst in destinations:
-            if not isinstance(dst, tuple) or len(dst) < 4:
-                logMsg(f"WARNING: Unexpected destination: {dst}", 2, self.args.verbose)
-                continue
-            if dst[0] == "direct":
-                service = dst[2]
-                methods = self.hasSetMethods(service)
-                for method in methods:
-                    if not isinstance(method, tuple) or len(method) != 2:
-                        logMsg(
-                            f"WARNING: Unexpected method in {service}: {method}",
-                            2,
-                            self.args.verbose,
-                        )
-                        continue
-                    toAppend = (service, "set", dst[3], method[1])
-                    if toAppend[:4] not in sources:
-                        sources.add(toAppend[:4])
-                        more.append({})
-            elif dst[0] == "cache":
-                if len(dst) > 4:
-                    toAppend = (
-                        dst[0],
-                        "set",
-                        (dst[1], (dst[2], dst[3])),
-                        "posts",
-                        dst[4],
-                        1,
-                    )
-                else:
-                    toAppend = (
-                        dst[0],
-                        "set",
-                        (dst[1], (dst[2], dst[3])),
-                        "posts",
-                        0,
-                        1,
-                    )
-                if toAppend[:4] not in sources:
-                    sources.add(toAppend[:4])
-                    more.append({})
-
-        # Convert sets to lists for compatibility with the rest of the code
-        self._srcs = list(sources)
-        self._srcsA = list(sources_available)
-        self._dsts = list(destinations)
+        """Compatibility wrapper for rule finalization."""
+        return RuleConfigParser(self).finalize_rules(
+            config,
+            services,
+            sources,
+            sources_available,
+            more,
+            destinations,
+            rulesNew,
+        )
 
     def _set_available_and_rules(self, rulesNew, more):
-        """
-        Builds self.available, self.availableList and self.rules.
-        Validates the integrity of the data before adding them.
-        """
-        available = {}
-        myKeys = {}
-        myIniKeys = []
-        for i, src in enumerate(rulesNew.keys()):
-            if not src:
-                continue
-            # Use the section name if available
-            section_name = self.getNameRule(src)
-            iniK, nameK = self.getIniKey(section_name.upper(), myKeys, myIniKeys)
-            if iniK not in available:
-                available[iniK] = {"name": section_name, "data": [], "social": []}
-            more_i = more[i] if i < len(more) and isinstance(more[i], dict) else {}
-            available[iniK]["data"].append({"src": src, "more": more_i})
-        myList = [
-            f"{elem}) {available[elem]['name']}: {len(available[elem]['data'])}"
-            for elem in available
-        ]
-        self.available = available
-        self.availableList = myList if myList else []
-        # Modified line: include rules if they have actions OR if they are on hold
-        final_rules = {}
-        for key in rulesNew:
-            if rulesNew.get(key):  # If there are actions, include it
-                final_rules[key] = rulesNew[key]
-            else:  # No actions, check if it's on hold
-                rule_metadata = self.more.get(key)
-                if rule_metadata and rule_metadata.get("hold") == "yes":
-                    final_rules[key] = (
-                        []
-                    )  # Keep the held rule with an empty action list
-        self.rules = final_rules
+        """Compatibility wrapper for available-rule construction."""
+        return RuleConfigParser(self).set_available_and_rules(rulesNew, more)
 
     def selectActionInteractive(self, apiSrc=None):
         if not apiSrc or not hasattr(apiSrc, "src"):
