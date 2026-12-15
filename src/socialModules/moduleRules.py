@@ -1,15 +1,11 @@
-import ast
 import concurrent.futures
-import configparser
 import inspect
 import logging
 import os
-from pathlib import Path
 import random
 import sys
 import time
 
-import socialModules
 from socialModules.configMod import (
     CONFIGDIR,
     DATADIR,
@@ -20,64 +16,14 @@ from socialModules.configMod import (
     select_from_list,
     thread_local,
 )
-
-SET_TARGETS = frozenset({"posts", "drafts", "favs", "messages", "queue", "search"})
-SPECIAL_SERVICES = ("cache", "direct")
-#OTHER_SERVICES = ("service",)
-
-
-def _expected_module_name(service):
-    """Return the module/class name matching configMod.getModule conventions."""
-    if not service:
-        return ""
-    if any(c.isupper() for c in service[1:]):
-        return f"module{service[0].upper()}{service[1:]}"
-    return f"module{service.capitalize()}"
-
-
-def _extract_service_target(method_name, prefix):
-    """Extract normalized action target from a set* or publish* method name."""
-    api_prefix = f"{prefix}Api"
-    if method_name.startswith(api_prefix):
-        return method_name[len(api_prefix) :].lower()
-    if method_name.startswith(prefix):
-        return method_name[len(prefix) :].lower()
-    return ""
-
-
-def _is_service_method(method_name):
-    """Return True if method_name is a recognized source or publish endpoint."""
-    set_target = _extract_service_target(method_name, "set")
-    if set_target in SET_TARGETS:
-        return True
-    if method_name.startswith("publishApi"):
-        pub_target = _extract_service_target(method_name, "publish")
-        return bool(pub_target) and pub_target != "image"
-    return False
-
-
-def _is_service_module(file_path, raw_name):
-    """Check via AST that module<Service> exists and exposes set/publish methods."""
-    expected_class = _expected_module_name(raw_name)
-    # Parse AST instead of importing so missing optional SDKs don't break discovery.
-    tree = ast.parse(
-        file_path.read_text(encoding="utf-8"),
-        filename=str(file_path),
-    )
-    for node in tree.body:
-        if isinstance(node, ast.ClassDef) and node.name == expected_class:
-            return any(
-                _is_service_method(member.name)
-                for member in node.body
-                if isinstance(member, (ast.FunctionDef, ast.AsyncFunctionDef))
-            )
-    return False
-
-
-class ConfigError(Exception):
-    """Custom exception for configuration errors."""
-
-    pass
+from socialModules.serviceDiscovery import (
+    SET_TARGETS,
+    SPECIAL_SERVICES,
+    ServiceDiscovery,
+    _expected_module_name,
+    _extract_service_target,
+)
+from socialModules.ruleConfig import ConfigError, RuleConfigParser
 
 
 class moduleRules:
@@ -101,8 +47,10 @@ class moduleRules:
             self.args = _DummyArgs()
         else:
             self.args = args
-        self._set_methods_cache = {}
-        self._publish_methods_cache = {}
+        self.service_discovery = ServiceDiscovery(
+            module_loader=lambda service, indent="": getModule(service, indent),
+            logger=logMsg,
+        )
 
     def indentPlus(self):
         if not hasattr(self, "indent"):
@@ -122,97 +70,11 @@ class moduleRules:
         When strict is False, unexpected section errors are recorded in
         self.config_errors and processing continues with the remaining sections.
         """
-        import os
-
-        msgLog = "Checking rules"
-        logMsg(msgLog, 1, 2)
-        config = configparser.ConfigParser()
-        try:
-            if not configFile:
-                configFile = ".rssBlogs"
-            if os.path.isabs(configFile):
-                config_path = configFile
-            else:
-                config_path = f"{CONFIGDIR}/{configFile}"
-
-            loaded_files = config.read(config_path)
-            if not loaded_files:
-                raise ConfigError(
-                    f"Configuration file not found: {config_path}"
-                )
-        except Exception as e:
-            logMsg(
-                f"ERROR: Could not read configuration file: {e}",
-                3, self.args.verbose
-            )
-            raise ConfigError(f"Could not read configuration file: {e}")
-
-        self.indentPlus()
-        services = self.getServices()
-        logging.debug(f"{self.indent}Services: {services}")
-
-        # Use sets to avoid duplicates and improve efficiency
-        sources, sources_available, destinations = set(), set(), set()
-        more, temp_rules, rulesNew, rule_metadata, implicit_rules = [], {}, {}, {}, []
-        self.config_errors = []
-
-        for section in config.sections():
-            if select and section != select:
-                continue
-            msgLog = f" Section: {section}"
-            self.indentPlus()
-            logMsg(msgLog, 1, self.args.verbose)
-            self.indent = f"{self.indent}{section}>"
-
-            try:
-                self._process_section(
-                    section,
-                    config,
-                    services,
-                    sources,
-                    sources_available,
-                    more,
-                    destinations,
-                    temp_rules,
-                    rulesNew,
-                    rule_metadata,
-                    implicit_rules,
-                )
-            except ConfigError as ce:
-                logMsg(f"ERROR in section [{section}]: {ce}", 3, self.args.verbose)
-                raise  # Reraise the exception so tests can catch it
-            except Exception as e:
-                logging.exception("UNEXPECTED ERROR IN section [%s]", section)
-                config_error = ConfigError(
-                    f"Unexpected error in section [{section}]: {e}"
-                )
-                self.config_errors.append(config_error)
-                logMsg(
-                    str(config_error),
-                    3,
-                    self.args.verbose,
-                )
-                if strict:
-                    raise config_error from e
-                self.indent = f"{self.indent[:-(len(section)+2)]}"
-                continue
-
-            self.indent = f"{self.indent[:-(len(section)+2)]}"
-
-        self._finalize_rules(
-            config, services, sources, sources_available, more, destinations, rulesNew
+        RuleConfigParser(self).parse(
+            config_file=configFile,
+            select=select,
+            strict=strict,
         )
-        # msgLog = f"Rules: {rulesNew} after _finalize_rules"
-        # logMsg(msgLog, 2, False)
-        self.more = rule_metadata
-        self._set_available_and_rules(rulesNew, more)
-        # msgLog = f"Rules: {rulesNew} after _set_available_and_rules"
-        # logMsg(msgLog, 2, False)
-        self.indentLess()
-        msgLog = "End Checking rules"
-        logMsg(msgLog, 1, 2)
-        msgLog = f"Rules: {rulesNew}"
-        logMsg(msgLog, 2, False)
 
     def _process_section(
         self,
@@ -983,116 +845,27 @@ class moduleRules:
         return rules
 
     def _inspect_service_methods(self, service, cache_attr, extract_entry):
-        """Inspect and cache service capability tuples on this rules instance."""
-        self.indentPlus()
-        try:
-            cache = self.__dict__.setdefault(cache_attr, {})
-            if service in cache:
-                logMsg(f"{self.indent} Service {service} cached", 2, False)
-                return list(cache[service])
-
-            if not service:
-                return []
-
-            cls_service = getModule(service, self.indent)
-            if cls_service is None:
-                return []
-
-            methods = []
-            for method in dir(cls_service):
-                if method.startswith("__"):
-                    continue
-                entry = extract_entry(cls_service, method)
-                if entry and entry not in methods:
-                    methods.append(entry)
-
-            cache[service] = methods
-            return list(methods)
-        finally:
-            self.indentLess()
+        """Compatibility wrapper for service capability inspection."""
+        del cache_attr, extract_entry
+        return self.service_discovery.set_methods(
+            service, getattr(self, "indent", "")
+        )
 
     def hasSetMethods(self, service):
         """Return available ('set', target) tuples for the given service."""
-        indent = getattr(self, "indent", "")
-        logMsg(f"{indent} Service {service} checking set methods", 2, False)
-        expected_mod = _expected_module_name(service)
-
-        def extract_set(cls_service, method):
-            if "set" not in method:
-                return None
-            if "Api" in method:
-                target = _extract_service_target(method, "set")
-            else:
-                try:
-                    member = getattr(cls_service, method, None)
-                except Exception:
-                    return None
-                member_mod = getattr(member, "__module__", "")
-                is_own = member_mod == expected_mod or member_mod.endswith(
-                    f".{expected_mod}"
-                )
-                target = _extract_service_target(method, "set") if is_own else ""
-            if target and target in SET_TARGETS:
-                return ("set", target)
-            return None
-
-        return self._inspect_service_methods(
-            service, "_set_methods_cache", extract_set
+        return self.service_discovery.set_methods(
+            service, getattr(self, "indent", "")
         )
 
     def hasPublishMethod(self, service):
         """Return available ('publish', target) tuples for the given service."""
-        indent = getattr(self, "indent", "")
-        logMsg(f"{indent} Start Checking service publish methods", 2, False)
-
-        def extract_publish(_cls_service, method):
-            if "publishApi" not in method:
-                return None
-            target = _extract_service_target(method, "publish")
-            if target and target != "image":
-                logMsg(f"{self.indent} Service target: {target}", 2, False)
-                return ("publish", target)
-            return None
-
-        return self._inspect_service_methods(
-            service, "_publish_methods_cache", extract_publish
+        return self.service_discovery.publish_methods(
+            service, getattr(self, "indent", "")
         )
 
     def getServices(self):
         """Discover special, regular, and other social service modules."""
-        indent = getattr(self, "indent", "")
-        logMsg(f"{indent} Start getServices", 2, False)
-        pkg_dir = Path(socialModules.__file__).resolve().parent
-        logMsg(f"{indent}  Path {pkg_dir}", 2, False)
-
-        special = list(SPECIAL_SERVICES)
-        special_lower = {s.lower() for s in special}
-        prefix = "module"
-        regular = []
-        other = []
-
-        for file_path in sorted(pkg_dir.glob(f"{prefix}*.py")):
-            if not file_path.is_file():
-                continue
-            raw_name = file_path.stem[len(prefix) :]
-            if (
-                not raw_name
-                or raw_name.startswith("_")
-                or raw_name.lower() in special_lower
-            ):
-                continue
-            if _is_service_module(file_path, raw_name):
-                # Preserve camelCase suffix (e.g. FilterManager -> filterManager).
-                regular.append(raw_name[0].lower() + raw_name[1:])
-            else:
-                other.append(raw_name[0].lower() + raw_name[1:])
-
-        logMsg(f"{indent} End getServices", 2, False)
-        return {
-            "special": special,
-            "regular": regular,
-            "other": other,
-        }
+        return self.service_discovery.discover(getattr(self, "indent", ""))
 
     def printDict(self, myList, title):
         print(f"{title}:")
