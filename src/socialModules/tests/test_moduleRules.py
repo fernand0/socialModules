@@ -717,6 +717,53 @@ def test_has_publish_method_filters_image_and_caches_per_instance():
         assert mock_get.call_count == 1
 
 
+@pytest.mark.parametrize(
+    ("publication_result", "expected"),
+    [
+        (None, False),
+        ("", False),
+        ("Fail! publication failed", False),
+        ("failed! publication failed", False),
+        ("ERROR: publication failed", False),
+        ("OK. Published!", True),
+        ("Published successfully", True),
+        ({"success": True}, True),
+        ({"success": False}, False),
+        ({"error": "publication failed"}, False),
+        ({"result": "published"}, True),
+    ],
+)
+def test_is_publication_successful_normalizes_results(
+    publication_result, expected
+):
+    rules = moduleRules()
+
+    assert rules._is_publication_successful(publication_result) is expected
+
+
+def test_execute_post_action_skips_failed_publication():
+    rules = moduleRules()
+    rules.args = MagicMock(verbose=False)
+    api_src = MagicMock()
+    api_src.get_empty_res_dict.return_value = {}
+    api_src.getPostAction.return_value = "delete"
+    api_dst = MagicMock()
+
+    result = rules.executePostAction(
+        "",
+        "",
+        api_src,
+        api_dst,
+        False,
+        True,
+        -1,
+        "Fail! publication failed",
+    )
+
+    assert result["action"] == "delete"
+    api_src.deleteNextPost.assert_not_called()
+
+
 def test_check_rules_preserves_services_and_supports_cache_source(
     tmp_path, mock_rules_args
 ):

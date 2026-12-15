@@ -1434,8 +1434,7 @@ class moduleRules:
                       )
             logMsg(msgLog, 1, self.args.verbose)
 
-            if (('success' in publication_res and publication_res['success'])
-                or ("OK. Published!" in publication_res)):
+            if self._is_publication_successful(publication_res):
                 msgLog = f"{indent} Res {publication_res} is OK"
                 logMsg(msgLog, 1, False)
                 if nextPost:
@@ -1453,41 +1452,11 @@ class moduleRules:
                     resPost['success'] = True
                 resPost['cmd'] = cmdPost
                 resPost['raw_response'] = resCmd
-            # when the publishMethod does not return the adequate values: FIXME?
-            elif (
-                (publication_res and ("failed!" not in publication_res) and ("Fail!" not in publication_res))
-                or (publication_res and ("abusive!" in publication_res))
-                or (
-                    ((not publication_res) and ("OK. Published!" not in publication_res))
-                    or ("duplicate" in publication_res)
-                )
-            ):
-                msgLog = f"{indent} Res {publication_res} is not OK"
-                # FIXME Some OK publishing follows this path (mastodon, linkedin, ...)
-                logMsg(msgLog, 1, False)
-
-                if nextPost:
-                    cmdPost = getattr(apiSrc, f"{postaction}NextPost")
-                    resCmd = cmdPost(apiDst)
-                else:
-                    cmdPost = getattr(apiSrc, f"{postaction}")
-                    resCmd = cmdPost(pos)
-                if 'success' in resCmd:
-                    resPost['success'] = resCmd['success']
-                elif 'OK' in resCmd:
-                    resPost['success'] = True
-                else:
-                    resPost['success'] = resCmd
-                resPost['cmd'] = cmdPost
-                resPost['raw_response'] = resCmd
-                # FIXME inconsistent
-                msgLog = f"{indent}Post Action command {cmdPost}"
-                logMsg(msgLog, 1, self.args.verbose)
-                msgLog = f"{indent}End {postaction}, reply: {resPost} "
-                logMsg(msgLog, 1, self.args.verbose)
-                resMsg += f"Post Action: {resPost}"
             else:
-                msgLog = f"{indent}Something went wrong"
+                msgLog = (
+                    f"{indent}Publication was not successful; "
+                    f"skipping {postaction}"
+                )
                 logMsg(msgLog, 1, self.args.verbose)
             msgLog = f"{indent}End {postaction}, reply: {resPost} "
             logMsg(msgLog, 1, self.args.verbose)
@@ -1570,11 +1539,7 @@ class moduleRules:
                 logMsg(msgLog, 1, self.args.verbose)
 
                 # Determine success based on publication result
-                if isinstance(publication_res, dict) and "success" in publication_res:
-                    is_success = publication_res["success"]
-                else:
-                    #FIXME: this needs to be eliminated. It deals with string replies
-                    is_success = "Fail!" not in str(publication_res) and "failed!" not in str(publication_res)
+                is_success = self._is_publication_successful(publication_res)
 
                 result_dict["success"] = is_success
                 result_dict["error"] = None if is_success else f"Publication failed: {publication_res}"
@@ -2536,26 +2501,23 @@ class moduleRules:
         Returns:
             bool: True if successful
         """
-        successful = True
         if result is None:
-            successful = False
+            return False
 
-        # String results starting with "Fail" are failures
-        elif isinstance(result, str) and result.startswith("Fail"):
-            successful = False
+        if isinstance(result, str):
+            normalized = result.strip().lower()
+            if not normalized:
+                return False
+            return not any(marker in normalized for marker in ("fail", "error"))
 
-        # Dict results with explicit success/error indicators
-        elif isinstance(result, dict):
+        if isinstance(result, dict):
             if "success" in result:
-                successful = result["success"]
-            elif "error" in result:
-                successful = False
-            else:
-                successful = bool(result)
-        else:
-            successful = bool(result)
+                return bool(result["success"])
+            if result.get("error"):
+                return False
+            return bool(result)
 
-        return successful
+        return bool(result)
 
     def _validate_destinations(self, destinations):
         """
