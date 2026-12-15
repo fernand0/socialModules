@@ -764,6 +764,26 @@ def test_execute_post_action_skips_failed_publication():
     api_src.deleteNextPost.assert_not_called()
 
 
+@patch("socialModules.moduleRules.os.path.exists", return_value=True)
+@patch("socialModules.moduleRules.os.path.getmtime", return_value=123.0)
+@patch("socialModules.moduleRules.os.path.getctime")
+def test_publication_check_uses_modification_time(
+    mock_getctime, mock_getmtime, mock_exists
+):
+    rules = moduleRules()
+    rules._get_filename_base = MagicMock(return_value="publication")
+
+    result = rules._get_publication_check_data(
+        ("rss", "set", "source", "posts"),
+        ("direct", "post", "telegram", "destination"),
+        {"max": "2", "time": "1.5"},
+    )
+
+    assert result == (2, 1.5, 123.0)
+    mock_getmtime.assert_called_once()
+    mock_getctime.assert_not_called()
+
+
 def test_check_rules_preserves_services_and_supports_cache_source(
     tmp_path, mock_rules_args
 ):

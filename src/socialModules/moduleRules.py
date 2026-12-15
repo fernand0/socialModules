@@ -1847,7 +1847,7 @@ class moduleRules:
 
         last_time_val = 0
         if os.path.exists(last_time_file):
-            last_time_val = os.path.getctime(last_time_file)
+            last_time_val = os.path.getmtime(last_time_file)
 
         return int(max_val), float(time_val), last_time_val
 
