@@ -305,53 +305,68 @@ class moduleRules:
                 3,
                 self.args.verbose,
             )
-            return None, None, None
+            source_tuple, theService, api = None, None, None
+        else:
+            # Find matching service (case-insensitive); cache is also valid as a source.
+            for svc in (*services["regular"], "cache"):
+                if svc.lower() == section_service_name.lower():
+                    theService = svc
+                    break
 
-        # Find matching service (case-insensitive); cache is also valid as a source.
-        theService = None
-        for svc in (*services["regular"], "cache"):
-            if svc.lower() == section_service_name.lower():
-                theService = svc
-                break
-
-        if not theService:
+        if section_service_name and not theService:
             logMsg(
                 f"ERROR: Service '{section_service_name}' not found in regular services",
                 3,
                 self.args.verbose,
             )
-            return None, None, None
-
-        # Process regular services
-        if theService:
+            source_tuple, theService, api = None, None, None
+        elif theService:
+            # Process regular services
             api = getModule(theService, self.indent)
-            api.setUrl(url)
-            if theService in config[section]:
-                api.setService(theService, config.get(section, theService))
-            if theService in config[section]:
-                api.setNick(config[section][theService])
+            if api is None:
+                logMsg(
+                    f"ERROR: Could not initialize service '{theService}' "
+                    f"for section [{section}]",
+                    3,
+                    self.args.verbose,
+                )
+                source_tuple, theService, api = None, theService, None
             else:
-                api.setNick()
+                api.setUrl(url)
+                if theService in config[section]:
+                    api.setService(theService, config.get(section, theService))
+                if theService in config[section]:
+                    api.setNick(config[section][theService])
+                else:
+                    api.setNick()
 
-            self.indentPlus()
-            methods = self.hasSetMethods(theService)
-            desired_posts_type = section_metadata.get("posts")
+                self.indentPlus()
+                methods = self.hasSetMethods(theService)
+                desired_posts_type = section_metadata.get("posts")
 
-            for method_action, method_target in methods:
-                if not isinstance(method_action, str) or not isinstance(
-                    method_target, str
-                ):
-                    logMsg(
-                        f"WARNING: Unexpected method in {theService}: {method_action, method_target}",
-                        2,
-                        self.args.verbose,
-                    )
-                    continue
+                for method_action, method_target in methods:
+                    if not isinstance(method_action, str) or not isinstance(
+                        method_target, str
+                    ):
+                        logMsg(
+                            f"WARNING: Unexpected method in {theService}: {method_action, method_target}",
+                            2,
+                            self.args.verbose,
+                        )
+                        continue
 
-                if (
-                    desired_posts_type
-                ):  # If 'posts' is specified, find that specific method
-                    if desired_posts_type == method_target:
+                    if (
+                        desired_posts_type
+                    ):  # If 'posts' is specified, find that specific method
+                        if desired_posts_type == method_target:
+                            source_tuple = (
+                                theService,
+                                method_action,
+                                api.getNick(),
+                                method_target,
+                            )
+                            break
+                    else:  # if method_target == "post": # If no 'posts' specified, default to 'post' method
                         source_tuple = (
                             theService,
                             method_action,
@@ -359,34 +374,26 @@ class moduleRules:
                             method_target,
                         )
                         break
-                else:  # if method_target == "post": # If no 'posts' specified, default to 'post' method
-                    source_tuple = (
-                        theService,
-                        method_action,
-                        api.getNick(),
-                        method_target,
+
+                if source_tuple:
+                    if source_tuple not in sources:
+                        sources.add(source_tuple)
+                        more.append(section_metadata)  # Add metadata for the found source
+                else:
+                    # If no source_tuple was created, it means no suitable method was found
+                    logMsg(
+                        f"WARNING: No suitable source method found for service '{theService}' "
+                        f"with posts type '{desired_posts_type}' in section [{section}]",
+                        2,
+                        self.args.verbose,
                     )
-                    break
+                    # Add None to sources_available, to reflect that a source could not be formed
+                    # This might need further refinement depending on desired behavior for missing sources
+                    sources_available.add(None)
 
-            if source_tuple:
-                if source_tuple not in sources:
-                    sources.add(source_tuple)
-                    more.append(section_metadata)  # Add metadata for the found source
-            else:
-                # If no source_tuple was created, it means no suitable method was found
-                logMsg(
-                    f"WARNING: No suitable source method found for service '{theService}' "
-                    f"with posts type '{desired_posts_type}' in section [{section}]",
-                    2,
-                    self.args.verbose,
-                )
-                # Add None to sources_available, to reflect that a source could not be formed
-                # This might need further refinement depending on desired behavior for missing sources
-                sources_available.add(None)
-
-            self.indentLess()
-            msgLog = f"{self.indent} Service: {theService}"
-            logMsg(msgLog, 1, self.args.verbose)
+                self.indentLess()
+                msgLog = f"{self.indent} Service: {theService}"
+                logMsg(msgLog, 1, self.args.verbose)
 
         return source_tuple, theService, api
 
@@ -1113,16 +1120,6 @@ class moduleRules:
 
         return iniK, nKey
 
-    # def cleanUrlRule(self, url, service=""):
-    #     # FIXME: does it belong here?
-    #     if service:
-    #         url = url.replace(service, "")
-    #     url = url.replace("https", "").replace("http", "")
-    #     url = url.replace("---", "").replace(".com", "")
-    #     url = url.replace("-(", "(").replace("- ", " ")
-    #     url = url.replace(":", "").replace("/", "")
-    #     return url
-
     def getNickSrc(self, src):
         if isinstance(src[2], tuple):
             res = src[-1]
@@ -1718,7 +1715,7 @@ class moduleRules:
                 indent, action, more, apiSrc, fileName=base_name
             )
 
-            if not apiDst.getClient():
+            if apiDst is None or not apiDst.getClient():
                 client_error_msg = self.clientErrorMsg(
                     indent, apiDst, "Destination", f"{orig}", f"{dest}",
                 )
@@ -2038,7 +2035,7 @@ class moduleRules:
         timeSlots = args.timeSlots
         noWait = args.noWait
 
-        if (self.getNameAction(rule_action) in "cache") or (
+        if (self.getNameAction(rule_action) == "cache") or (
             (self.getNameAction(rule_action) == "direct")
             and (self.getProfileAction(rule_action) == "pocket")
         ):

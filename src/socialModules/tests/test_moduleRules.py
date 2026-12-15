@@ -1,3 +1,4 @@
+import configparser
 import time  # Import time for mocking getNextTime
 from unittest.mock import MagicMock, patch
 
@@ -533,6 +534,34 @@ def test_readConfigDst_fail(mock_get_api, mock_rules_args):
     assert apiDst is None
 
 
+def test_process_sources_handles_unavailable_module(mock_rules_args):
+    rules = moduleRules(args=mock_rules_args)
+    rules.indent = ""
+    config = configparser.ConfigParser()
+    config.read_string(
+        "[blog1]\n"
+        "url = http://example.com/rss\n"
+        "service = rss\n"
+        "rss = source\n"
+    )
+
+    with patch("socialModules.moduleRules.getModule", return_value=None):
+        source, service, api = rules._process_sources(
+            "blog1",
+            config,
+            {"regular": ["rss"], "special": ["cache", "direct"]},
+            "http://example.com/rss",
+            {},
+            set(),
+            set(),
+            [],
+        )
+
+    assert source is None
+    assert service == "rss"
+    assert api is None
+
+
 def make_basic_scheduled_action():
     # Helper to create a basic scheduled_action dictionary for testing
     return {
@@ -590,6 +619,23 @@ def test_execute_single_action_readConfigDst_fail(
     assert result["success"] is False
     assert "error" in result
     assert "client for" in result["error"] or "No execution" in result["error"]
+
+
+@patch("socialModules.moduleRules.moduleRules.readConfigSrc", return_value=MagicMock())
+@patch("socialModules.moduleRules.moduleRules.readConfigDst", return_value=None)
+def test_execute_single_action_handles_missing_destination(
+    mock_read_config_dst, mock_read_config_src, tmp_path, mock_rules_args
+):
+    rules = moduleRules(args=mock_rules_args)
+    mock_rules_args.simmulate = False
+    mock_rules_args.timeSlots = 1
+    mock_rules_args.noWait = True
+    rules.more = {}
+
+    result = rules._execute_single_action(make_basic_scheduled_action())
+
+    assert result["success"] is False
+    assert "Destination Error. No client for" in result["error"]
 
 
 def test_has_set_and_publish_methods_when_module_unavailable():
