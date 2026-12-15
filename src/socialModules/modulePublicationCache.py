@@ -15,6 +15,7 @@ import logging
 import os
 import shutil
 import sys
+import tempfile
 from datetime import datetime
 
 from filelock import FileLock, Timeout
@@ -53,28 +54,54 @@ class PublicationCache:
         self.publications = self._load_cache()
 
     def _load_cache(self):
-        """Load cache from file"""
+        """Load cache from file while holding the cache lock."""
+        try:
+            with self.lock:
+                return self._load_cache_unlocked()
+        except Timeout:
+            logging.error("Could not acquire lock to load cache.")
+            return {}
+
+    def _load_cache_unlocked(self):
+        """Load cache from file; the caller must hold the cache lock."""
         if os.path.exists(self.cache_file):
             try:
                 with open(self.cache_file, "r", encoding="utf-8") as f:
                     return json.load(f)
-            except (json.JSONDecodeError, IOError) as e:
-                logging.warning(f"Error loading cache: {e}. Starting empty cache.")
+            except (json.JSONDecodeError, OSError) as e:
+                logging.warning(
+                    f"Error loading cache: {e}. Starting empty cache."
+                )
                 return {}
         return {}
 
     def _save_cache(self):
-        """Save cache to file"""
+        """Atomically save cache to file; the caller must hold the lock."""
+        temporary_file = None
         try:
-            # Create directory if it doesn't exist
-            os.makedirs(os.path.dirname(self.cache_file), exist_ok=True)
+            directory = os.path.dirname(self.cache_file) or "."
+            os.makedirs(directory, exist_ok=True)
 
-            with open(self.cache_file, "w", encoding="utf-8") as f:
+            file_descriptor, temporary_file = tempfile.mkstemp(
+                dir=directory,
+                prefix=".publication_cache.",
+                suffix=".tmp",
+                text=True,
+            )
+            with os.fdopen(file_descriptor, "w", encoding="utf-8") as f:
                 json.dump(self.publications, f, indent=2, ensure_ascii=False)
+                f.flush()
+                os.fsync(f.fileno())
+
+            os.replace(temporary_file, self.cache_file)
+            temporary_file = None
             return True
-        except IOError as e:
+        except OSError as e:
             logging.error(f"Error saving cache: {e}")
             return False
+        finally:
+            if temporary_file and os.path.exists(temporary_file):
+                os.unlink(temporary_file)
 
     def add_publication(
         self,
@@ -104,7 +131,7 @@ class PublicationCache:
         try:
             with self.lock:
                 # Read-modify-write atomically
-                self.publications = self._load_cache()
+                self.publications = self._load_cache_unlocked()
 
                 if publication_date is None:
                     publication_date = datetime.now().isoformat()
@@ -156,7 +183,7 @@ class PublicationCache:
         """
         try:
             with self.lock:
-                self.publications = self._load_cache()
+                self.publications = self._load_cache_unlocked()
                 if pub_id in self.publications:
                     self.publications[pub_id]["response_link"] = response_link
                     if self._save_cache():
@@ -441,7 +468,7 @@ class PublicationCache:
         """
         try:
             with self.lock:
-                self.publications = self._load_cache()
+                self.publications = self._load_cache_unlocked()
                 if pub_id in self.publications:
                     del self.publications[pub_id]
                     if self._save_cache():
@@ -643,7 +670,7 @@ class PublicationCache:
                 print(f"✓ Cache restored from: {backup_file}")
 
                 # Verify restoration
-                self.publications = self._load_cache()
+                self.publications = self._load_cache_unlocked()
                 publications = self.get_all_publications()
                 print(f"  Restored {len(publications)} publications")
 
@@ -720,7 +747,7 @@ class PublicationCache:
 
         try:
             with self.lock:
-                publications = self._load_cache().values()
+                publications = self._load_cache_unlocked().values()
 
                 if not publications:
                     print("No publications to clean")
