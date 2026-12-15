@@ -50,6 +50,34 @@ def test_missing_config_file(tmp_path, mock_rules_args):
         rules.checkRules(configFile=str(missing_file))
 
 
+@pytest.mark.parametrize("strict", [True, False])
+def test_check_rules_records_unexpected_section_errors(
+    tmp_path, mock_rules_args, strict
+):
+    config_file = make_config_file(
+        tmp_path,
+        "[blog1]\nurl = http://example.com/one\nservice = rss\n"
+        "[blog2]\nurl = http://example.com/two\nservice = rss\n",
+    )
+    rules = moduleRules(args=mock_rules_args)
+
+    with patch.object(
+        rules,
+        "_process_section",
+        side_effect=RuntimeError("section failure"),
+    ), patch.object(rules, "_finalize_rules"), patch.object(
+        rules, "_set_available_and_rules"
+    ):
+        if strict:
+            with pytest.raises(ConfigError, match="Unexpected error in section"):
+                rules.checkRules(configFile=config_file, strict=strict)
+        else:
+            rules.checkRules(configFile=config_file, strict=strict)
+
+    expected_errors = 1 if strict else 2
+    assert len(rules.config_errors) == expected_errors
+
+
 def test_get_services_excludes_tester():
     rules = moduleRules()
     rules.indent = ""

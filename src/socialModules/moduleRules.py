@@ -82,10 +82,10 @@ class ConfigError(Exception):
 
 class moduleRules:
     @classmethod
-    def from_config(cls, configFile=None):
+    def from_config(cls, configFile=None, strict=True):
         """Create and initialize a moduleRules instance from config."""
         rules = cls()
-        rules.checkRules(configFile=configFile)
+        rules.checkRules(configFile=configFile, strict=strict)
         return rules
 
     def __init__(self, args=None):
@@ -113,12 +113,14 @@ class moduleRules:
     def indentLess(self):
         self.indent = self.indent[:-1]
 
-    def checkRules(self, configFile=None, select=None):
+    def checkRules(self, configFile=None, select=None, strict=True):
         """
         Reads the configuration file, processes each section, and builds the
         publishing rules.  Includes exhaustive validation and error handling.
         Optimized for efficiency using sets and efficient access.
         Allows absolute path for the configuration file.
+        When strict is False, unexpected section errors are recorded in
+        self.config_errors and processing continues with the remaining sections.
         """
         import os
 
@@ -152,6 +154,7 @@ class moduleRules:
         # Use sets to avoid duplicates and improve efficiency
         sources, sources_available, destinations = set(), set(), set()
         more, temp_rules, rulesNew, rule_metadata, implicit_rules = [], {}, {}, {}, []
+        self.config_errors = []
 
         for section in config.sections():
             if select and section != select:
@@ -180,11 +183,18 @@ class moduleRules:
                 raise  # Reraise the exception so tests can catch it
             except Exception as e:
                 logging.exception("UNEXPECTED ERROR IN section [%s]", section)
+                config_error = ConfigError(
+                    f"Unexpected error in section [{section}]: {e}"
+                )
+                self.config_errors.append(config_error)
                 logMsg(
-                    f"UNEXPECTED ERROR in section [{section}]: {e}",
+                    str(config_error),
                     3,
                     self.args.verbose,
                 )
+                if strict:
+                    raise config_error from e
+                self.indent = f"{self.indent[:-(len(section)+2)]}"
                 continue
 
             self.indent = f"{self.indent[:-(len(section)+2)]}"
