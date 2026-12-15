@@ -551,6 +551,30 @@ def test_executeRules_with_checkBlog(
     assert all(action["rule_metadata"]["section_name"] == "blog1" for action in called)
 
 
+@pytest.mark.parametrize("max_workers", [0, -1])
+def test_executeRules_rejects_non_positive_max_workers(
+    mock_rules_args, max_workers
+):
+    rules = moduleRules(args=mock_rules_args)
+    rules._prepare_actions = MagicMock(return_value=([], [], []))
+
+    with pytest.raises(ValueError, match="max_workers must be a positive integer"):
+        rules.executeRules(max_workers=max_workers)
+
+
+def test_executeRules_rejects_invalid_worker_environment(
+    mock_rules_args, monkeypatch
+):
+    rules = moduleRules(args=mock_rules_args)
+    rules._prepare_actions = MagicMock(return_value=([], [], []))
+    monkeypatch.setenv("SOCIALMODULES_MAX_WORKERS", "many")
+
+    with pytest.raises(
+        ValueError, match="SOCIALMODULES_MAX_WORKERS must be a positive integer"
+    ):
+        rules.executeRules()
+
+
 @patch("socialModules.moduleRules.getApi", return_value=None)
 def test_readConfigSrc_fail(mock_get_api, mock_rules_args):
     rules = moduleRules(args=mock_rules_args)

@@ -1774,12 +1774,23 @@ class moduleRules:
         )
         # Determine number of threads
         if max_workers is not None:
-            pass  # use the explicit value
+            if isinstance(max_workers, bool) or not isinstance(max_workers, int):
+                raise ValueError("max_workers must be a positive integer")
         elif "SOCIALMODULES_MAX_WORKERS" in os.environ:
-            max_workers = int(os.environ["SOCIALMODULES_MAX_WORKERS"])
+            raw_max_workers = os.environ["SOCIALMODULES_MAX_WORKERS"]
+            try:
+                max_workers = int(raw_max_workers)
+            except ValueError as e:
+                raise ValueError(
+                    "SOCIALMODULES_MAX_WORKERS must be a positive integer"
+                ) from e
         else:
             num_actions = max(1, len(scheduled_actions))
             max_workers = min(num_actions, 100)  # reasonable maximum
+
+        if max_workers < 1:
+            raise ValueError("max_workers must be a positive integer")
+
         # Execute actions concurrently
         action_results, action_errors = self._run_actions_concurrently(
             scheduled_actions, max_workers=max_workers
