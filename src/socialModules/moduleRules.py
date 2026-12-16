@@ -268,7 +268,7 @@ class moduleRules:
             html = moduleHtml.moduleHtml()
             html.setUrl(link) 
             html.setPosts() 
-            data = blog.getPostContent() 
+            data = html.getPostContent() 
             print(data)
 
             return
