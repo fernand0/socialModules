@@ -251,7 +251,9 @@ class moduleRules:
                 print(f"Post: {post}")
                 title = apiSrc.getPostTitle(post)
                 link = apiSrc.getPostLink(post)
-                content = ""
+                content = apiSrc.getPostContent(post)
+                links = apiSrc.getPostLinks(post)
+                content = f"{content}\n{links}\n\n\n\nURL: {link}"
                 print(f"Title: {title} - Link: {link}")
 
         if not title:
@@ -262,10 +264,16 @@ class moduleRules:
 
         if not title and not content:
             print("Title or content must be provided for publication. Aborting.")
+            html = moduleHtml.moduleHtml()
+            html.setUrl(link) 
+            html.setPosts() 
+            data = blog.getPostContent() 
+            print(data)
+
             return
 
         print(
-            f"\nPublishing '{title}' "
+            f"\nPublishing '{title}' '{content}'"
         )  # to {self.getNameAction(apiDst.action)}@{self.getProfileAction(apiDst.action)}...")
 
         # 5. Call the publish method

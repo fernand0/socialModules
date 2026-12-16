@@ -491,33 +491,33 @@ class moduleSlack(Content):  # , Queue):
                 return channel["id"]
         return None
 
-    def getBots(self, channel="tavern-of-the-bots"):
-        # FIXME: this does not belong here
-        if not self.posts:
-            oldChan = self.getChannel()
-            self.setChannel(channel)
-            self.setPosts()
-            self.channel = oldChan
-        msgs = {}
-        for msg in self.getPosts():
-            if msg["text"].find("Hello") >= 0:
-                posN = msg["text"].find("Name:") + 6
-                posFN = msg["text"].find('"', posN)
-                posI = msg["text"].find("IP:") + 4
-                posFI = msg["text"].find(" ", posI + 1) - 1
-                posC = msg["text"].find("[")
-                name = msg["text"][posN:posFN]
-                ip = msg["text"][posI:posFI]
-                command = msg["text"][posC + 1 : posC + 2]
-                if name not in msgs:
-                    theTime = "%d-%d-%d" % time.localtime(float(msg["ts"]))[:3]
-                    msgs[name] = (ip, command, theTime)
-        theBots = []
-        for name in msgs:
-            a, b, c = msgs[name]
-            theBots.append("{2} [{1}] {0} {3}".format(a, b, c, name))
+    # def getBots(self, channel="tavern-of-the-bots"):
+    #     # FIXME: this does not belong here
+    #     if not self.posts:
+    #         oldChan = self.getChannel()
+    #         self.setChannel(channel)
+    #         self.setPosts()
+    #         self.channel = oldChan
+    #     msgs = {}
+    #     for msg in self.getPosts():
+    #         if msg["text"].find("Hello") >= 0:
+    #             posN = msg["text"].find("Name:") + 6
+    #             posFN = msg["text"].find('"', posN)
+    #             posI = msg["text"].find("IP:") + 4
+    #             posFI = msg["text"].find(" ", posI + 1) - 1
+    #             posC = msg["text"].find("[")
+    #             name = msg["text"][posN:posFN]
+    #             ip = msg["text"][posI:posFI]
+    #             command = msg["text"][posC + 1 : posC + 2]
+    #             if name not in msgs:
+    #                 theTime = "%d-%d-%d" % time.localtime(float(msg["ts"]))[:3]
+    #                 msgs[name] = (ip, command, theTime)
+    #     theBots = []
+    #     for name in msgs:
+    #         a, b, c = msgs[name]
+    #         theBots.append("{2} [{1}] {0} {3}".format(a, b, c, name))
 
-        return theBots
+    #     return theBots
 
     def search(self, channel, text):
         msgLog = f"{self.indent} Searching in Slack..."

@@ -192,6 +192,17 @@ class moduleRss(Content):  # , Queue):
             link = link["href"]
         return link
 
+    def getPostLinks(self, post):
+        summary = self.getPostContentHtml(post)
+        soup = BeautifulSoup(summary, "lxml")
+        res = soup.find_all("a", href=True)
+        links = []
+        for element in res:
+            link = element["href"]
+            if link not in links:
+                links.append(link)
+        return links
+
     def getPostImages(self, post):
         content = self.getPostContentHtml(post)
         soup = BeautifulSoup(content, "lxml")

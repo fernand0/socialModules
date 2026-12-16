@@ -108,7 +108,8 @@ class moduleSmtp(Content):  # , Queue):
             more = kwargs
             thePost = more.get("post", "")
             api = more.get("api", "")
-            msg = thePost
+            comment = thePost.get("content", "")
+            msg = comment or thePost
             if isinstance(thePost, tuple):
                 msg = thePost[1]
             if isinstance(msg, email.message.Message):
@@ -137,7 +138,7 @@ class moduleSmtp(Content):  # , Queue):
                 msg_to_send["X-URL"] = link
                 msg_to_send["Subject"] = subject
 
-                body_content = comment or post
+                body_content = msg or post
                 htmlDoc = self._create_html_email(subject, link, body_content)
                 msg_to_send.attach(MIMEText(htmlDoc, "html"))
 
