@@ -264,6 +264,7 @@ class moduleRules:
 
         if not title and not content:
             print("Title or content must be provided for publication. Aborting.")
+            import moduleHtml
             html = moduleHtml.moduleHtml()
             html.setUrl(link) 
             html.setPosts() 
