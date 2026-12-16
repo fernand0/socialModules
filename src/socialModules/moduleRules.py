@@ -1483,12 +1483,14 @@ class moduleRules:
                 # rule_index = skipped_action.get("rule_index", "")
                 name_action = skipped_action["name_action"]
                 skip_reason = skipped_action["skip_reason"]
+                rule_action = skipped_action["rule_action"]
+                index_action = skipped_action["rule_index"]
 
                 summary_msg = f"{skip_reason.strip()}"
                 try:
                     thread_local.nameA = name_action
                     logMsg(
-                        f" Actions: [WARN] (Skipped). {summary_msg}",
+                        f" Actions: [WARN] (Skipped). {rule_action}[{index_action}] {summary_msg}",
                         2,
                         True,
                     )
