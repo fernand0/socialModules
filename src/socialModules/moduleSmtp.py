@@ -109,7 +109,7 @@ class moduleSmtp(Content):  # , Queue):
             thePost = more.get("post", "")
             api = more.get("api", "")
             comment = thePost.get("content", "")
-            msg = comment or thePost
+            msg = comment or api.getPostContent(thePost)
             if isinstance(thePost, tuple):
                 msg = thePost[1]
             if isinstance(msg, email.message.Message):
