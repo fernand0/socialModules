@@ -249,6 +249,7 @@ class moduleWordpress(Content):  # ,Queue):
         return reply
 
     def publishApiPost(self, *args, **kwargs):
+        self.res_dict = self.get_empty_res_dict()
         tags = []
 
         if args and len(args) >= 3:
@@ -259,13 +260,24 @@ class moduleWordpress(Content):  # ,Queue):
             api = more.get("api", "")
             title = api.getPostTitle(post)
             link = api.getPostLink(post)
-            pos = api.getLinkPosition(link)
-            comment = api.getImagesCode(pos) if hasattr(api, "getImagesCode") else ""
-            tags = api.getImagesTags(pos) if hasattr(api, "getImagesTags") else []
+            if hasattr(api, "getPostImagesData"):
+                comment, tags = api.getPostImagesData(post)
+            else:
+                pos = api.getLinkPosition(link)
+                comment = (
+                    api.getImagesCode(pos) if hasattr(api, "getImagesCode") else ""
+                )
+                tags = api.getImagesTags(pos) if hasattr(api, "getImagesTags") else []
 
         if not title:
             self.res_dict["error_message"] = (
                 "Title is required to publish to WordPress."
+            )
+            return self.res_dict
+
+        if kwargs and not args and not comment:
+            self.res_dict["error_message"] = (
+                "Content is required to publish to WordPress."
             )
             return self.res_dict
 

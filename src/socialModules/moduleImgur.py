@@ -311,52 +311,66 @@ class moduleImgur(Content):  # , Queue):
         return f"{post[0]}"
 
     def extractImages(self, post):
-        theTitle = self.getPostTitle(post)
-        data = self.getClient().get_album_images(self.getPostId(post))
-
         res = []
-        title = theTitle
-        for img in data:
-            # msgLog = (f"{self.indent} Img: {img}")
-            # logMsg(msgLog, 2, 0)
-            if img.type == "video/mp4":
-                # msgLog = (f"{self.indent} Es vídeo")
-                # logMsg(msgLog, 2, 0)
-                urlImg = img.mp4
-            else:
-                # msgLog = (f"{self.indent} Es imagen")
-                # logMsg(msgLog, 2, 0)
-                urlImg = img.link
-            # import inspect
-            # loggin.debug(inspect.getmembers(img)[2][1])
-            # urlImg = 'https://i.imgur.com/{}.jpg'.format(img.id)
-            titleImg = img.description
-            if titleImg:
-                description = titleImg.split("#")
-                description, tags = description[0], description[1:]
-                aTags = []
-                while tags:
-                    aTag = tags.pop().strip()
-                    aTags.append(aTag)
-                tags = aTags
-            else:
-                description = ""
-                tags = []
-            if img.name:
-                try:
-                    from dateutil.parser import parse
+        client = self.getClient()
+        album_id = self.getPostId(post)
+        data = None
+        if not client:
+            msgLog = f"{self.indent} Imgur client is not initialized."
+            logMsg(msgLog, 1, False)
+        elif not album_id:
+            msgLog = f"{self.indent} Missing album id for post: {post}"
+            logMsg(msgLog, 1, False)
+        else:
+            try:
+                data = client.get_album_images(album_id)
+            except imgurpython.helpers.error.ImgurClientError as e:
+                msgLog = f"{self.indent} Imgur API error for album {album_id}: {e}"
+                logMsg(msgLog, 1, False)
+                self.report(self.getService(), post, album_id, sys.exc_info())
+            except Exception as e:
+                msgLog = (
+                    f"{self.indent} Unexpected error fetching album {album_id}: {e}"
+                )
+                logMsg(msgLog, 1, False)
+                self.report(self.getService(), post, album_id, sys.exc_info())
 
-                    myDate = str(parse(img.name.split("_")[1])).split(" ")[0]
-                    tags.append(myDate)
-                    if description:
-                        description = "{} ({})".format(description, myDate)
-                    else:
-                        description = "({})".format(myDate)
-                except:
-                    msgLog = f"{self.indent} Name in different format " f"{img.name}"
-                    logMsg(msgLog, 3, False)
+        if data:
+            title = self.getPostTitle(post)
+            for img in data:
+                # msgLog = (f"{self.indent} Img: {img}")
+                # logMsg(msgLog, 2, 0)
+                if img.type == "video/mp4":
+                    # msgLog = (f"{self.indent} Es vídeo")
+                    # logMsg(msgLog, 2, 0)
+                    urlImg = img.mp4
+                else:
+                    # msgLog = (f"{self.indent} Es imagen")
+                    # logMsg(msgLog, 2, 0)
+                    urlImg = img.link
+                # import inspect
+                # loggin.debug(inspect.getmembers(img)[2][1])
+                # urlImg = 'https://i.imgur.com/{}.jpg'.format(img.id)
+                titleImg = img.description
+                if titleImg:
+                    parts = titleImg.split("#")
+                    description = parts[0]
+                    tags = [tag.strip() for tag in parts[1:] if tag.strip()]
+                else:
+                    description = ""
+                    tags = []
+                myDate = ""
+                if img.name:
+                    try:
+                        from dateutil.parser import parse
 
-            res.append((urlImg, title, description, tags))
+                        myDate = str(parse(img.name.split("_")[1])).split(" ")[0]
+                        tags.append(myDate)
+                    except (IndexError, ValueError, TypeError):
+                        msgLog = f"{self.indent} Name in different format {img.name}"
+                        logMsg(msgLog, 3, False)
+
+                res.append((urlImg, title, description.strip(), tags, myDate))
         return res
 
     def getNumPostsData(self, num, i, lastLink):

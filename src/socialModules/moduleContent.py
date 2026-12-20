@@ -13,6 +13,7 @@ import re
 import sys
 from html.parser import HTMLParser
 from typing import Any, Callable, Iterable, List, Optional
+from urllib.parse import urlparse
 
 from bs4 import BeautifulSoup, Tag
 
@@ -796,183 +797,94 @@ class Content:
         return post
 
     def getPostImages(self, post):
-        return self.extractimages(post)
+        return self.extractImages(post)
 
     def getImagesTags(self, i):
-        res = self.getImages(i)
-        tags = []
-        for iimg in res:
-            for tag in iimg[3]:
-                if tag not in tags:
-                    tags.append(tag)
+        return self.getTags(self.getImages(i))
 
-        return tags
+    def _format_images_html(self, images, url):
+        blocks = []
+        valid_items = []
+        if images:
+            for iimg in images:
+                logMsg(f"{self.indent} Image: {iimg}", 2, False)
+                if not isinstance(iimg, (list, tuple)) or len(iimg) < 3:
+                    continue
+                if not iimg[0]:
+                    continue
+
+                media_url = str(iimg[0])
+                title = str(iimg[1]).rstrip(" \xa0") if iimg[1] else ""
+                description = str(iimg[2]).strip() if iimg[2] else ""
+                date = str(iimg[4]).strip() if len(iimg) >= 5 and iimg[4] else ""
+                valid_items.append((media_url, title, description, date))
+
+        if valid_items:
+            distinct_descriptions = {item[2] for item in valid_items if item[2]}
+            intro_text = (
+                next(iter(distinct_descriptions))
+                if len(distinct_descriptions) == 1
+                else ""
+            )
+            if intro_text:
+                blocks.append(f"<p>{html.escape(intro_text, quote=False)}</p>")
+
+            safe_url = html.escape(url or "", quote=True)
+            for media_url, title, description, date in valid_items:
+                safe_media_url = html.escape(media_url, quote=True)
+                alt_parts = [part for part in (title, date) if part]
+                if not intro_text and description:
+                    alt_parts.append(description)
+                safe_alt = html.escape(" ".join(alt_parts), quote=True)
+
+                if date:
+                    safe_date = html.escape(date, quote=True)
+                    safe_date_text = html.escape(date, quote=False)
+                    blocks.append(
+                        f'<h4><time datetime="{safe_date}">'
+                        f"{safe_date_text}</time></h4>"
+                    )
+
+                if not intro_text and description:
+                    blocks.append(f"<p>{html.escape(description, quote=False)}</p>")
+
+                is_video = urlparse(media_url).path.lower().endswith(".mp4")
+                if is_video:
+                    media_html = (
+                        '<video width="640" height="360" controls>'
+                        f'<source src="{safe_media_url}" type="video/mp4">'
+                        "</video>"
+                    )
+                else:
+                    img_html = f'<img src="{safe_media_url}" alt="{safe_alt}">'
+                    if safe_url:
+                        media_html = f'<a href="{safe_url}">{img_html}</a>'
+                    else:
+                        media_html = img_html
+
+                blocks.append(f"<figure>{media_html}</figure>")
+
+        return "\n".join(blocks)
+
+    def getPostImagesData(self, post):
+        url = self.getPostLink(post)
+        images = self.extractImages(post)
+        code = self._format_images_html(images, url)
+        tags = self.getTags(images)
+        return code, tags
 
     def getPostImagesCode(self, post):
-        # needs work
         url = self.getPostLink(post)
         res = self.getPostImages(post)
-        text = ""
-        if res:
-            for iimg in res:
-                print(iimg)
-
-                if iimg[2]:
-                    description = iimg[2]
-                else:
-                    description = ""
-
-                if description:
-                    import string
-
-                    if iimg[1] and iimg[1].endswith(" ") or iimg[1].endswith("\xa0"):
-                        # \xa0 is actually non-breaking space in Latin1 (ISO
-                        # 8859-1), also chr(160).
-                        # https://stackoverflow.com/questions/10993612/how-to-remove-xa0-from-string-in-python
-                        title = iimg[1][:-1]
-                    else:
-                        if iimg[1]:
-                            title = iimg[1]
-                        else:
-                            title = "No title"
-                    if iimg[0].endswith("mp4"):
-                        srcTxt = (
-                            f"<video width='640' height='360' controls "  # "class='alignnone size-full "
-                            # f"wp-image-3306'>
-                            f'src="{iimg[0]}" '
-                            f'type="video/mp4"></video>'
-                        )
-                    else:
-                        srcTxt = (
-                            f"<img class='alignnone size-full "
-                            f"wp-image-3306' src='{iimg[0]}' "
-                            f"alt='{title} {description}' "
-                            f"width='776' height='1035' />"
-                        )
-
-                    if title[-1] in string.punctuation:
-                        text = (
-                            '{}\n<p><h4>{}</h4></p><p><a href="{}">'
-                            #'<img class="alignnone size-full '
-                            #'wp-image-3306" src="{}"
-                            "{} </a></p>".format(text, description, url, srcTxt)
-                        )
-                    else:
-                        text = (
-                            '{}\n<p><h4>{}</h4></p><p><a href="{}">'
-                            #'<img class="alignnone size-full '
-                            #'wp-image-3306" src="{}"
-                            "{} /></a></p>".format(text, description, url, srcTxt)
-                        )
-                else:
-                    title = iimg[1]
-                    if iimg[0].endswith("mp4"):
-                        srcTxt = (
-                            f"<video width='640' height='360' controls "  # class='alignnone size-full "
-                            # f"wp-image-3306'>
-                            f" src='{iimg[0]}' "
-                            f"type='video/mp4'></video>"
-                        )
-                    else:
-                        srcTxt = (
-                            f"<a href='{url}'><img class='alignnone size-full "
-                            f"wp-image-3306' src='{iimg[0]}' "
-                            f"alt='{title} {description}' "
-                            f"width='776' height='1035' /></a>"
-                        )
-                    text = (
-                        "{}\n<p>"  # <img class="alignnone '
-                        #'size-full wp-image-3306" src="{}"
-                        "{} "
-                        #'alt="{} {}"'
-                        #'width="776" height="1035" />
-                        "</p>".format(text, srcTxt)
-                    )
-        return text
+        return self._format_images_html(res, url)
 
     def getImagesCode(self, i):
-        # FIXME: use some template system.
-        res = self.getImages(i)
-        # print(self.getPosts()[i])
-        # print(f"imagesCode: {res}")
-        url = self.getPostLink(self.getPosts()[i])
+        posts = self.getPosts()
         text = ""
-        for iimg in res:
-            print(iimg)
-
-            if iimg[2]:
-                description = iimg[2]
-            else:
-                description = ""
-
-            if description:
-                import string
-
-                if iimg[1] and iimg[1].endswith(" ") or iimg[1].endswith("\xa0"):
-                    # \xa0 is actually non-breaking space in Latin1 (ISO
-                    # 8859-1), also chr(160).
-                    # https://stackoverflow.com/questions/10993612/how-to-remove-xa0-from-string-in-python
-                    title = iimg[1][:-1]
-                else:
-                    if iimg[1]:
-                        title = iimg[1]
-                    else:
-                        title = "No title"
-                if iimg[0].endswith("mp4"):
-                    srcTxt = (
-                        f"<video width='640' height='360' controls "  # "class='alignnone size-full "
-                        # f"wp-image-3306'>
-                        f'src="{iimg[0]}" '
-                        f'type="video/mp4"></video>'
-                    )
-                else:
-                    srcTxt = (
-                        f"<img class='alignnone size-full "
-                        f"wp-image-3306' src='{iimg[0]}' "
-                        f"alt='{title} {description}' "
-                        f"width='776' height='1035' />"
-                    )
-
-                if title[-1] in string.punctuation:
-                    text = (
-                        f"{text}\n<p>"
-                        f'<h4>{description}</h4>\n<a href="{url}">'
-                        #'<img class="alignnone size-full '
-                        #'wp-image-3306" src="{}"
-                        f"{srcTxt}</a></p>"  # .format(text, description, url, srcTxt)
-                    )
-                else:
-                    text = (
-                        f"{text}\n<p><h4>{description}</h4>"
-                        f'<a href="{url}">'
-                        #'<img class="alignnone size-full '
-                        #'wp-image-3306" src="{}"
-                        f"{srcTxt}</a></p>"  # .format(text, description, url, srcTxt)
-                    )
-            else:
-                title = iimg[1]
-                if iimg[0].endswith("mp4"):
-                    srcTxt = (
-                        f"<video width='640' height='360' controls "  # class='alignnone size-full "
-                        # f"wp-image-3306'>
-                        f" src='{iimg[0]}' "
-                        f"type='video/mp4'></video>"
-                    )
-                else:
-                    srcTxt = (
-                        f"<a href='{url}'><img class='alignnone size-full "
-                        f"wp-image-3306' src='{iimg[0]}' "
-                        f"alt='{title} {description}' "
-                        f"width='776' height='1035' /></a>"
-                    )
-                text = (
-                    "{}\n<p>"  # <img class="alignnone '
-                    #'size-full wp-image-3306" src="{}"
-                    "{} "
-                    #'alt="{} {}"'
-                    #'width="776" height="1035" />
-                    "</p>".format(text, srcTxt)
-                )
+        if 0 <= i < len(posts):
+            url = self.getPostLink(posts[i])
+            res = self.getImages(i)
+            text = self._format_images_html(res, url)
         return text
 
     def getPosNextPost(self, apiDst=None):
@@ -2024,7 +1936,7 @@ class Content:
     def getImages(self, i):
         posts = self.getPosts()
         res = None
-        if i < len(posts):
+        if 0 <= i < len(posts):
             post = posts[i]
             # logging.debug("Post: %s" % post)
             res = self.extractImages(post)
@@ -2035,9 +1947,10 @@ class Content:
         tags = []
         if images:
             for iimg in images:
-                for tag in iimg[3]:
-                    if tag not in tags:
-                        tags.append(tag)
+                if isinstance(iimg, (list, tuple)) and len(iimg) >= 4 and iimg[3]:
+                    for tag in iimg[3]:
+                        if tag not in tags:
+                            tags.append(tag)
 
         return tags
 
