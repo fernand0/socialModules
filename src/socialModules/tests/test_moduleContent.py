@@ -65,7 +65,8 @@ class TestImagesCode:
             "<p>A &lt;great&gt; photo &amp; caption</p>\n"
             '<figure><a href="https://imgur.com/a/1">'
             '<img src="https://i.imgur.com/pic.jpg" '
-            'alt="Don&#x27;t stop">'
+            'alt="Don&#x27;t stop" '
+            'style="width:auto;max-width:100%;height:auto;">'
             "</a></figure>"
         )
         assert api.getImagesCode(0) == expected
@@ -96,12 +97,14 @@ class TestImagesCode:
             '<h4><time datetime="2026-12-11">2026-12-11</time></h4>\n'
             '<figure><a href="https://imgur.com/a/D3li0nP">'
             '<img src="https://i.imgur.com/zKBTUtR.jpeg" '
-            'alt="Las nuevas hojas. 2026-12-11">'
+            'alt="Las nuevas hojas. 2026-12-11" '
+            'style="width:auto;max-width:100%;height:auto;">'
             "</a></figure>\n"
             '<h4><time datetime="2026-11-07">2026-11-07</time></h4>\n'
             '<figure><a href="https://imgur.com/a/D3li0nP">'
             '<img src="https://i.imgur.com/older.jpeg" '
-            'alt="Las nuevas hojas. 2026-11-07">'
+            'alt="Las nuevas hojas. 2026-11-07" '
+            'style="width:auto;max-width:100%;height:auto;">'
             "</a></figure>"
         )
         assert api.getImagesCode(0) == expected
@@ -125,7 +128,8 @@ class TestImagesCode:
 
         expected = (
             '<figure><a href="https://imgur.com/a/2">'
-            '<img src="https://i.imgur.com/pic.png" alt="">'
+            '<img src="https://i.imgur.com/pic.png" alt="" '
+            'style="width:auto;max-width:100%;height:auto;">'
             "</a></figure>"
         )
         assert api.getImagesCode(0) == expected
@@ -137,7 +141,8 @@ class TestImagesCode:
 
         assert (
             api.getImagesCode(0)
-            == '<figure><img src="https://i.imgur.com/pic.png" alt="Title"></figure>'
+            == '<figure><img src="https://i.imgur.com/pic.png" alt="Title" '
+            'style="width:auto;max-width:100%;height:auto;"></figure>'
         )
 
     def test_video_uses_source_tag_and_matches_query_string_and_case(self):
@@ -179,7 +184,8 @@ class TestImagesCode:
         expected = (
             "<p>Only desc</p>\n"
             '<figure><a href="https://imgur.com/a/6">'
-            '<img src="https://i.imgur.com/ok.jpg" alt="">'
+            '<img src="https://i.imgur.com/ok.jpg" alt="" '
+            'style="width:auto;max-width:100%;height:auto;">'
             "</a></figure>"
         )
         assert api.getImagesCode(0) == expected

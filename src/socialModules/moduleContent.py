@@ -856,7 +856,10 @@ class Content:
                         "</video>"
                     )
                 else:
-                    img_html = f'<img src="{safe_media_url}" alt="{safe_alt}">'
+                    img_html = (
+                        f'<img src="{safe_media_url}" alt="{safe_alt}" '
+                        'style="width:auto;max-width:100%;height:auto;">'
+                    )
                     if safe_url:
                         media_html = f'<a href="{safe_url}">{img_html}</a>'
                     else:
