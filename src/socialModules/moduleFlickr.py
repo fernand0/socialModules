@@ -256,13 +256,15 @@ class moduleFlickr(Content):  # , Queue):
 
     def processReply(self, reply):
         res = ""
-        msgLog = f"{self.indent}Reply: {reply}"
+        msgLog = f"{self.indent}Reply (process): {reply}"
         logMsg(msgLog, 1, False)
         from collections.abc import Sequence
         if isinstance(reply, Sequence):
             origReply = reply[0]
         else:
             origReply = reply
+        if "raw_response" in origReply:
+            origReply = origReply.get("raw_response")
         if "stat" in origReply and origReply.get("stat") == "ok":
             if "Fail!" not in reply:
                 idPost = self.getPostId(origReply)
