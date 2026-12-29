@@ -100,7 +100,9 @@ class moduleMastodon(Content):  # , Queue):
         try:
             res = self.getClient().toot(post + " " + link)
             self.res_dict["success"] = True
-            self.res_dict["post_url"] = self.getAttribute(res, "uri")
+            self.res_dict["post_url"] = (
+                self.getAttribute(res, "url") or self.getAttribute(res, "uri")
+            )
             self.res_dict["raw_response"] = res
         except mastodon.errors.MastodonServiceUnavailableError as e:
             error_report = self.report(

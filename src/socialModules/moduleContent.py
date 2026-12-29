@@ -1402,74 +1402,67 @@ class Content:
         """
         Extract response link from publication reply based on service type.
         """
-        if not reply:
-            return None
-
-        try:
-            # Check for custom extractor first
+        extracted = None
+        if reply:
             try:
-                from examples.publication_cache_config import get_custom_extractor
+                try:
+                    from examples.publication_cache_config import get_custom_extractor
 
-                custom_extractor = get_custom_extractor(service)
-                if custom_extractor:
-                    custom_result = custom_extractor(reply)
-                    if custom_result:
-                        return custom_result
-            except ImportError:
-                # Configuration not available, continue with default extractors
-                pass
+                    custom_extractor = get_custom_extractor(service)
+                    if custom_extractor:
+                        extracted = custom_extractor(reply) or None
+                except ImportError:
+                    pass
 
-            # Handle different reply formats
-            if isinstance(reply, dict):
-                # Twitter-style responses
-                if service == "twitter":
-                    if "id" in reply:
-                        return f"https://twitter.com/user/status/{reply['id']}"
-                    elif "data" in reply and "id" in reply["data"]:
-                        return f"https://twitter.com/user/status/{reply['data']['id']}"
+                if not extracted and isinstance(reply, dict):
+                    if reply.get("post_url"):
+                        extracted = reply["post_url"]
+                    elif reply.get("raw_response") is not None:
+                        extracted = self._extract_response_link_from_reply(
+                            reply["raw_response"], service
+                        )
 
-                # Facebook-style responses
-                elif service == "facebook":
-                    if "id" in reply:
-                        return f"https://facebook.com/post/{reply['id']}"
-                    elif "post_id" in reply:
-                        return f"https://facebook.com/post/{reply['post_id']}"
+                    if not extracted:
+                        if service == "twitter":
+                            if "id" in reply:
+                                extracted = f"https://twitter.com/user/status/{reply['id']}"
+                            elif "data" in reply and "id" in reply["data"]:
+                                extracted = f"https://twitter.com/user/status/{reply['data']['id']}"
+                        elif service == "facebook":
+                            if "id" in reply:
+                                extracted = f"https://facebook.com/post/{reply['id']}"
+                            elif "post_id" in reply:
+                                extracted = f"https://facebook.com/post/{reply['post_id']}"
+                        elif service == "linkedin":
+                            if "id" in reply:
+                                extracted = f"https://linkedin.com/feed/update/{reply['id']}"
+                        elif service == "mastodon":
+                            if "url" in reply:
+                                extracted = reply["url"]
 
-                # LinkedIn-style responses
-                elif service == "linkedin":
-                    if "id" in reply:
-                        return f"https://linkedin.com/feed/update/{reply['id']}"
+                    if not extracted:
+                        for key in ["url", "link", "permalink", "web_url"]:
+                            if reply.get(key):
+                                extracted = reply[key]
+                                break
 
-                # Mastodon-style responses
-                elif service == "mastodon":
-                    if "url" in reply:
-                        return reply["url"]
+                elif not extracted and isinstance(reply, tuple) and len(reply) > 1:
+                    if isinstance(reply[1], dict) and "id" in reply[1]:
+                        extracted = f"https://{service}.com/post/{reply[1]['id']}"
 
-                # Generic URL extraction
-                for key in ["url", "link", "permalink", "web_url"]:
-                    if key in reply:
-                        return reply[key]
+                elif not extracted and isinstance(reply, str):
+                    import re
 
-            # Handle tuple responses (legacy format)
-            elif isinstance(reply, tuple) and len(reply) > 1:
-                if isinstance(reply[1], dict) and "id" in reply[1]:
-                    return f"https://{service}.com/post/{reply[1]['id']}"
+                    url_pattern = r'https?://[^\s<>"{}|\\^`\[\]]+'
+                    urls = re.findall(url_pattern, reply)
+                    if urls:
+                        extracted = urls[0]
 
-            # Handle string responses that might contain URLs
-            elif isinstance(reply, str):
-                # Look for URLs in the response string
-                import re
+            except Exception as e:
+                msgLog = f"{self.indent} Error extracting response link: {e}"
+                logMsg(msgLog, 3, False)
 
-                url_pattern = r'https?://[^\s<>"{}|\\^`\[\]]+'
-                urls = re.findall(url_pattern, reply)
-                if urls:
-                    return urls[0]  # Return first URL found
-
-        except Exception as e:
-            msgLog = f"{self.indent} Error extracting response link: {e}"
-            logMsg(msgLog, 3, False)
-
-        return None
+        return extracted
 
     def deletePostId(self, idPost):
         self.res_dict = self.get_empty_res_dict()

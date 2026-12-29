@@ -342,3 +342,125 @@ def test_get_daily_publication_statuses_orders_partial_complete_and_single(
         "https://example.com/complete",
         "https://example.com/single",
     }
+
+
+def test_add_publication_writes_compact_schema_with_users_and_dates(tmp_path):
+    cache_file = tmp_path / "publication_cache.json"
+    cache = PublicationCache(str(cache_file))
+
+    id1 = cache.add_publication(
+        title="Freenet 1.0",
+        original_link="https://freenet.org/about/news/freenet-1-0/",
+        service="mastodon",
+        source_service="cache",
+        user="@fernand0@mastodon.social",
+        publication_date="2026-12-29T18:15:04",
+    )
+    id2 = cache.add_publication(
+        title="Freenet 1.0",
+        original_link="https://freenet.org/about/news/freenet-1-0/",
+        service="mastodon",
+        source_service="cache",
+        user="@fernand0@mastodon.social",
+        response_link="https://mastodon.social/@fernand0/117870723269699621",
+        publication_date="2026-12-30T10:00:00",
+    )
+    cache.add_publication(
+        title="Freenet 1.0",
+        original_link="https://freenet.org/about/news/freenet-1-0/",
+        service="mastodon",
+        source_service="cache",
+        user="@other@mastodon.social",
+        publication_date="2026-12-30T11:00:00",
+    )
+
+    assert id1 is not None
+    assert id2 is not None
+    assert id1 != id2
+
+    raw = json.loads(cache_file.read_text(encoding="utf-8"))
+    assert raw == {
+        "https://freenet.org/about/news/freenet-1-0/": {
+            "title": "Freenet 1.0",
+            "source_service": "cache",
+            "services": {
+                "mastodon": {
+                    "@fernand0@mastodon.social": [
+                        "2026-12-29T18:15:04",
+                        [
+                            "2026-12-30T10:00:00",
+                            "https://mastodon.social/@fernand0/117870723269699621",
+                        ],
+                    ],
+                    "@other@mastodon.social": ["2026-12-30T11:00:00"],
+                }
+            },
+        }
+    }
+
+    status = cache.get_publication_status(
+        "https://freenet.org/about/news/freenet-1-0/",
+        services=["mastodon", "linkedin"],
+    )
+    assert status["published"] is True
+    assert status["services"] == {"mastodon": True, "linkedin": False}
+    assert len(status["publications"]) == 3
+
+
+def test_compact_cache_update_delete_stats_and_reload(tmp_path):
+    cache_file = tmp_path / "publication_cache.json"
+    cache = PublicationCache(str(cache_file))
+
+    pub_id = cache.add_publication(
+        title="Article",
+        original_link="https://example.com/article",
+        service="mastodon",
+        user="@fernand0@mastodon.social",
+        publication_date="2026-12-29T18:15:04",
+    )
+    assert cache.update_response_link(
+        pub_id, "https://mastodon.social/@fernand0/12345"
+    )
+
+    reloaded = PublicationCache(str(cache_file))
+    pubs = reloaded.get_publications_by_original_link("https://example.com/article")
+    assert len(pubs) == 1
+    assert pubs[0]["response_link"] == "https://mastodon.social/@fernand0/12345"
+    assert pubs[0]["user"] == "@fernand0@mastodon.social"
+    assert reloaded.get_stats() == {
+        "mastodon": {
+            "total": 1,
+            "with_response_link": 1,
+            "without_response_link": 0,
+        }
+    }
+
+    assert cache.delete_publication(pub_id) is True
+    assert json.loads(cache_file.read_text(encoding="utf-8")) == {}
+
+
+def test_extract_response_link_from_res_dict():
+    from socialModules.moduleContent import Content
+
+    content = Content()
+    res_with_post_url = {
+        "success": True,
+        "post_url": "https://mastodon.social/@fernand0/117870723269699621",
+        "error_message": "",
+        "raw_response": {"url": "https://mastodon.social/@fernand0/117870723269699621"},
+    }
+    assert (
+        content._extract_response_link_from_reply(res_with_post_url, "mastodon")
+        == "https://mastodon.social/@fernand0/117870723269699621"
+    )
+
+    res_with_raw_only = {
+        "success": True,
+        "post_url": "",
+        "error_message": "",
+        "raw_response": {"url": "https://mastodon.social/@fernand0/999"},
+    }
+    assert (
+        content._extract_response_link_from_reply(res_with_raw_only, "mastodon")
+        == "https://mastodon.social/@fernand0/999"
+    )

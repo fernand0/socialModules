@@ -51,29 +51,177 @@ class PublicationCache:
         self.lock_file = self.cache_file + ".lock"
         self.lock = FileLock(self.lock_file, timeout=timeout)
 
+        # In-memory index mapping pub_id -> (original_link, service, user_key, idx)
+        self._id_index = {}
+        self._reverse_id_index = {}
         self.publications = self._load_cache()
+
+    @staticmethod
+    def _encode_entry(publication_date, response_link=None):
+        """Encode a publication attempt as a date string or [date, response_link]."""
+        date_str = publication_date or ""
+        if response_link:
+            encoded = [date_str, response_link]
+        else:
+            encoded = date_str
+        return encoded
+
+    @staticmethod
+    def _decode_entry(entry):
+        """Decode a compact entry into (publication_date, response_link)."""
+        publication_date = ""
+        response_link = None
+        if isinstance(entry, list):
+            if entry:
+                publication_date = entry[0] or ""
+            if len(entry) > 1:
+                response_link = entry[1] or None
+        elif isinstance(entry, dict):
+            publication_date = entry.get("publication_date", entry.get("date", "")) or ""
+            response_link = entry.get("response_link") or None
+        elif isinstance(entry, str):
+            publication_date = entry
+        return publication_date, response_link
+
+    @staticmethod
+    def _resolve_service_name(pub, pub_id=""):
+        """Resolve canonical lowercase service name from publication dict or ID."""
+        pub_id_str = str(pub_id or pub.get("id") or "")
+        service = (
+            pub_id_str.split("_", 1)[0].lower() if "_" in pub_id_str else ""
+        )
+        if not service:
+            service = str(pub.get("service") or "").lower()
+        return service
+
+    @staticmethod
+    def _is_legacy_format(data):
+        """Return True if data uses the legacy flat {pub_id: {...}} schema."""
+        is_legacy = False
+        if isinstance(data, dict):
+            for value in data.values():
+                if isinstance(value, dict) and "original_link" in value and "services" not in value:
+                    is_legacy = True
+                    break
+        return is_legacy
+
+    def _index_entry(self, pub_id, original_link, service, user_key, idx):
+        """Register a bidirectional mapping for pub_id in the in-memory index."""
+        self._id_index[pub_id] = (original_link, service, user_key, idx)
+        self._reverse_id_index[(original_link, service, user_key, idx)] = pub_id
+
+    def _rebuild_index(self):
+        """Rebuild the in-memory ID index from self.publications."""
+        self._id_index = {}
+        self._reverse_id_index = {}
+        for original_link, link_data in self.publications.items():
+            services = link_data.get("services", {})
+            for service, users in services.items():
+                for user_key, entries in users.items():
+                    for idx, entry in enumerate(entries):
+                        pub_date, _ = self._decode_entry(entry)
+                        pub_id = f"{service}_{pub_date or idx}"
+                        if pub_id in self._id_index:
+                            pub_id = f"{pub_id}_{idx}"
+                        self._index_entry(pub_id, original_link, service, user_key, idx)
+
+    def _migrate_legacy_data(self, data):
+        """Convert legacy flat {pub_id: {...}} data into the link-keyed schema."""
+        migrated = {}
+        self._id_index = {}
+        self._reverse_id_index = {}
+
+        for key, pub in data.items():
+            if not isinstance(pub, dict):
+                continue
+            original_link = pub.get("original_link")
+            if not original_link:
+                continue
+
+            pub_id = str(pub.get("id") or key)
+            service = self._resolve_service_name(pub, pub_id)
+            if not service:
+                continue
+
+            link_entry = migrated.setdefault(
+                original_link,
+                {
+                    "title": pub.get("title", ""),
+                    "services": {},
+                },
+            )
+            if not link_entry["title"] and pub.get("title"):
+                link_entry["title"] = pub["title"]
+            if pub.get("source_service") and "source_service" not in link_entry:
+                link_entry["source_service"] = pub["source_service"]
+
+            user_key = str(pub.get("user") or "")
+            user_entries = link_entry["services"].setdefault(service, {}).setdefault(
+                user_key, []
+            )
+            idx = len(user_entries)
+            user_entries.append(
+                self._encode_entry(
+                    pub.get("publication_date", ""), pub.get("response_link")
+                )
+            )
+            self._index_entry(pub_id, original_link, service, user_key, idx)
+
+        return migrated
+
+    def _iter_publications(self):
+        """Yield flat publication dicts reconstructed from the compact store."""
+        for original_link, link_data in self.publications.items():
+            title = link_data.get("title", "")
+            source_service = link_data.get("source_service")
+            services = link_data.get("services", {})
+            for service, users in services.items():
+                for user_key, entries in users.items():
+                    for idx, entry in enumerate(entries):
+                        pub_date, response_link = self._decode_entry(entry)
+                        pub_id = self._reverse_id_index.get(
+                            (original_link, service, user_key, idx),
+                            f"{service}_{pub_date or idx}",
+                        )
+                        yield {
+                            "id": pub_id,
+                            "title": title,
+                            "original_link": original_link,
+                            "source_service": source_service,
+                            "service": service,
+                            "user": user_key or None,
+                            "response_link": response_link,
+                            "publication_date": pub_date,
+                        }
 
     def _load_cache(self):
         """Load cache from file while holding the cache lock."""
+        loaded = {}
         try:
             with self.lock:
-                return self._load_cache_unlocked()
+                loaded = self._load_cache_unlocked()
         except Timeout:
             logging.error("Could not acquire lock to load cache.")
-            return {}
+        return loaded
 
     def _load_cache_unlocked(self):
         """Load cache from file; the caller must hold the cache lock."""
+        data = {}
         if os.path.exists(self.cache_file):
             try:
                 with open(self.cache_file, "r", encoding="utf-8") as f:
-                    return json.load(f)
+                    raw = json.load(f)
+                if self._is_legacy_format(raw):
+                    data = self._migrate_legacy_data(raw)
+                elif isinstance(raw, dict):
+                    data = raw
+                    self.publications = data
+                    self._rebuild_index()
             except (json.JSONDecodeError, OSError) as e:
                 logging.warning(
                     f"Error loading cache: {e}. Starting empty cache."
                 )
-                return {}
-        return {}
+        return data
 
     def _save_cache(self):
         """Atomically save cache to file; the caller must hold the lock."""
@@ -128,47 +276,58 @@ class PublicationCache:
         Returns:
             str: Unique ID of the added publication, or None on failure.
         """
+        result_id = None
         try:
             with self.lock:
-                # Read-modify-write atomically
                 self.publications = self._load_cache_unlocked()
 
                 if publication_date is None:
                     publication_date = datetime.now().isoformat()
 
+                service_key = str(service or "").lower()
+                user_key = str(user or "")
+
                 logging.info(
-                    f"Adding publication with title: {title}, service: {service}, user: {user}"
+                    f"Adding publication with title: {title}, service: {service_key}, user: {user}"
                 )
 
-                # Generate unique ID based on timestamp and service
-                pub_id = f"{service}_{int(datetime.now().timestamp())}"
+                link_entry = self.publications.setdefault(
+                    original_link,
+                    {
+                        "title": title,
+                        "services": {},
+                    },
+                )
+                if title and not link_entry.get("title"):
+                    link_entry["title"] = title
+                if source_service and not link_entry.get("source_service"):
+                    link_entry["source_service"] = source_service
 
-                publication = {
-                    "id": pub_id,
-                    "title": title,
-                    "original_link": original_link,
-                    "source_service": source_service,
-                    "service": service,
-                    "user": user,
-                    "response_link": response_link,
-                    "publication_date": publication_date,
-                }
+                user_entries = (
+                    link_entry.setdefault("services", {})
+                    .setdefault(service_key, {})
+                    .setdefault(user_key, [])
+                )
+                idx = len(user_entries)
+                user_entries.append(
+                    self._encode_entry(publication_date, response_link)
+                )
 
-                logging.debug(f"Publication data: {publication}")
-
-                self.publications[pub_id] = publication
+                pub_id = f"{service_key}_{publication_date or idx}"
+                if pub_id in self._id_index:
+                    pub_id = f"{pub_id}_{idx}"
+                self._index_entry(pub_id, original_link, service_key, user_key, idx)
 
                 if self._save_cache():
-                    logging.info(f"Publication added: {title} in {service}")
-                    return pub_id
+                    logging.info(f"Publication added: {title} in {service_key}")
+                    result_id = pub_id
                 else:
                     logging.error(f"Error saving publication: {title}")
-                    return None
         except Timeout:
             logging.error(
                 "Could not acquire lock to add publication. Another process may be holding it."
             )
-            return None
+        return result_id
 
     def update_response_link(self, pub_id, response_link):
         """
@@ -181,20 +340,30 @@ class PublicationCache:
         Returns:
             bool: True if updated successfully
         """
+        updated = False
         try:
             with self.lock:
                 self.publications = self._load_cache_unlocked()
-                if pub_id in self.publications:
-                    self.publications[pub_id]["response_link"] = response_link
-                    if self._save_cache():
-                        logging.info(f"Response link updated for {pub_id}")
-                        return True
-
-                logging.warning(f"Publication {pub_id} not found")
-                return False
+                location = self._id_index.get(pub_id)
+                if location:
+                    original_link, service, user_key, idx = location
+                    entries = (
+                        self.publications.get(original_link, {})
+                        .get("services", {})
+                        .get(service, {})
+                        .get(user_key, [])
+                    )
+                    if 0 <= idx < len(entries):
+                        pub_date, _ = self._decode_entry(entries[idx])
+                        entries[idx] = self._encode_entry(pub_date, response_link)
+                        if self._save_cache():
+                            logging.info(f"Response link updated for {pub_id}")
+                            updated = True
+                if not updated:
+                    logging.warning(f"Publication {pub_id} not found")
         except Timeout:
             logging.error("Could not acquire lock to update response link.")
-            return False
+        return updated
 
     def get_publication(self, pub_id):
         """
@@ -206,7 +375,27 @@ class PublicationCache:
         Returns:
             dict: Publication data or None if it doesn't exist
         """
-        return self.publications.get(pub_id)
+        result = None
+        location = self._id_index.get(pub_id)
+        if location:
+            original_link, service, user_key, idx = location
+            link_data = self.publications.get(original_link, {})
+            entries = (
+                link_data.get("services", {}).get(service, {}).get(user_key, [])
+            )
+            if 0 <= idx < len(entries):
+                pub_date, response_link = self._decode_entry(entries[idx])
+                result = {
+                    "id": pub_id,
+                    "title": link_data.get("title", ""),
+                    "original_link": original_link,
+                    "source_service": link_data.get("source_service"),
+                    "service": service,
+                    "user": user_key or None,
+                    "response_link": response_link,
+                    "publication_date": pub_date,
+                }
+        return result
 
     def get_publications_by_service(self, service):
         """
@@ -218,7 +407,10 @@ class PublicationCache:
         Returns:
             list: List of publications from the service
         """
-        return [pub for pub in self.publications.values() if pub["service"] == service]
+        target_service = str(service or "").lower()
+        return [
+            pub for pub in self._iter_publications() if pub["service"] == target_service
+        ]
 
     def get_publications_by_original_link(self, original_link):
         """
@@ -230,70 +422,95 @@ class PublicationCache:
         Returns:
             list: List of publications with that original link
         """
-        return [
-            pub
-            for pub in self.publications.values()
-            if pub["original_link"] == original_link
-        ]
+        results = []
+        link_data = self.publications.get(original_link)
+        if link_data:
+            title = link_data.get("title", "")
+            source_service = link_data.get("source_service")
+            for service, users in link_data.get("services", {}).items():
+                for user_key, entries in users.items():
+                    for idx, entry in enumerate(entries):
+                        pub_date, response_link = self._decode_entry(entry)
+                        pub_id = self._reverse_id_index.get(
+                            (original_link, service, user_key, idx),
+                            f"{service}_{pub_date or idx}",
+                        )
+                        results.append(
+                            {
+                                "id": pub_id,
+                                "title": title,
+                                "original_link": original_link,
+                                "source_service": source_service,
+                                "service": service,
+                                "user": user_key or None,
+                                "response_link": response_link,
+                                "publication_date": pub_date,
+                            }
+                        )
+        return results
 
     def get_publication_status(self, source_id, services=None):
         """
-        Return publication status for the link belonging to a source entry.
+        Return publication status for a link or a source entry ID.
 
-        A source entry, such as ``slack_1234567890``, is used to find the
-        original link. Subsequent entries for that same link are then grouped
-        by service. The presence of a cache entry means the publication call
-        succeeded; ``response_link`` may still be empty when the service does
-        not return a public URL.
+        ``source_id`` may be either an ``original_link`` directly or a
+        publication ID such as ``slack_1234567890``.
 
         Args:
-            source_id: ID of the source publication in the cache.
+            source_id: Original link or ID of a publication in the cache.
             services: Services to check. Defaults to the supported fan-out
                 services.
 
         Returns:
             dict: Status information, or None when source_id is unknown.
         """
-        source = self.get_publication(source_id)
-        if source is None:
-            return None
+        result = None
+        original_link = None
+        excluded_id = None
 
-        expected_services = tuple(services or self.DEFAULT_PUBLICATION_SERVICES)
-        expected_services = tuple(service.lower() for service in expected_services)
-        original_link = source.get("original_link")
-        related_publications = self.get_publications_by_original_link(original_link)
+        if source_id in self.publications:
+            original_link = source_id
+        else:
+            source = self.get_publication(source_id)
+            if source is not None:
+                original_link = source.get("original_link")
+                excluded_id = source_id
 
-        service_entries = {service: [] for service in expected_services}
-        for publication in related_publications:
-            publication_id = str(publication.get("id") or "")
-            service = (
-                publication_id.split("_", 1)[0].lower()
-                if "_" in publication_id
-                else ""
+        if original_link is not None:
+            expected_services = tuple(
+                service.lower()
+                for service in (services or self.DEFAULT_PUBLICATION_SERVICES)
             )
-            if not service:
+            related_publications = self.get_publications_by_original_link(
+                original_link
+            )
+            service_entries = {service: [] for service in expected_services}
+
+            for publication in related_publications:
                 service = str(publication.get("service") or "").lower()
-            if service in service_entries and publication.get("id") != source_id:
-                service_entries[service].append(publication)
+                if service in service_entries and publication.get("id") != excluded_id:
+                    service_entries[service].append(publication)
 
-        published = {
-            service: bool(entries) for service, entries in service_entries.items()
-        }
-
-        return {
-            "source_id": source_id,
-            "original_link": original_link,
-            "published": any(published.values()),
-            "services": published,
-            "missing_services": [
-                service for service, is_published in published.items() if not is_published
-            ],
-            "publications": [
-                publication
-                for entries in service_entries.values()
-                for publication in entries
-            ],
-        }
+            published = {
+                service: bool(entries) for service, entries in service_entries.items()
+            }
+            result = {
+                "source_id": source_id,
+                "original_link": original_link,
+                "published": any(published.values()),
+                "services": published,
+                "missing_services": [
+                    service
+                    for service, is_published in published.items()
+                    if not is_published
+                ],
+                "publications": [
+                    publication
+                    for entries in service_entries.values()
+                    for publication in entries
+                ],
+            }
+        return result
 
     def get_publication_statuses(self, source_service="slack", services=None):
         """
@@ -307,20 +524,12 @@ class PublicationCache:
         Returns:
             list: Status dictionaries, ordered by publication date descending.
         """
-        source_service = source_service.lower()
-        source_publications = []
-        for publication in self.get_all_publications():
-            publication_id = str(publication.get("id") or "")
-            service = (
-                publication_id.split("_", 1)[0].lower()
-                if "_" in publication_id
-                else ""
-            )
-            if not service:
-                service = str(publication.get("service") or "").lower()
-            if service == source_service:
-                source_publications.append(publication)
-
+        target_service = source_service.lower()
+        source_publications = [
+            pub
+            for pub in self.get_all_publications()
+            if pub["service"] == target_service
+        ]
         return [
             status
             for status in (
@@ -355,27 +564,17 @@ class PublicationCache:
                 str(publication_date)[:10], "%Y-%m-%d"
             ).date()
 
-        all_publications = self.get_all_publications(reverse=False)
-        if services:
-            expected_services = tuple(service.lower() for service in services)
-        else:
-            expected_services = tuple(self.DEFAULT_PUBLICATION_SERVICES)
+        report_date_str = report_date.isoformat()
+        expected_services = tuple(
+            service.lower()
+            for service in (services or self.DEFAULT_PUBLICATION_SERVICES)
+        )
+
         links = {}
-
-        for publication in all_publications:
-            publication_id = str(publication.get("id") or "")
-            service = (
-                publication_id.split("_", 1)[0].lower()
-                if "_" in publication_id
-                else ""
-            )
-            if not service:
-                service = str(publication.get("service") or "").lower()
-
+        for publication in self.get_all_publications(reverse=False):
             date_value = str(publication.get("publication_date") or "")
-            if date_value[:10] != report_date.isoformat():
+            if date_value[:10] != report_date_str:
                 continue
-
             original_link = publication.get("original_link")
             if original_link and original_link not in links:
                 links[original_link] = publication
@@ -386,28 +585,20 @@ class PublicationCache:
             published_previously = {service: False for service in expected_services}
 
             for publication in self.get_publications_by_original_link(original_link):
-                publication_id = str(publication.get("id") or "")
-                service = (
-                    publication_id.split("_", 1)[0].lower()
-                    if "_" in publication_id
-                    else ""
-                )
-                if not service:
-                    service = str(publication.get("service") or "").lower()
+                service = str(publication.get("service") or "").lower()
                 if service not in published_today:
                     continue
-
                 date_value = str(publication.get("publication_date") or "")
-                if date_value[:10] == report_date.isoformat():
+                if date_value[:10] == report_date_str:
                     published_today[service] = True
-                elif date_value[:10] < report_date.isoformat():
+                elif date_value[:10] < report_date_str:
                     published_previously[service] = True
 
             statuses.append(
                 {
                     "source_id": source.get("id"),
                     "original_link": original_link,
-                    "publication_date": report_date.isoformat(),
+                    "publication_date": report_date_str,
                     "services": {
                         service: {
                             "today": published_today[service],
@@ -450,7 +641,7 @@ class PublicationCache:
         results = []
         query_lower = query.lower()
 
-        for pub in self.publications.values():
+        for pub in self._iter_publications():
             if field in pub and query_lower in str(pub[field]).lower():
                 results.append(pub)
 
@@ -466,20 +657,34 @@ class PublicationCache:
         Returns:
             bool: True if deleted successfully
         """
+        deleted = False
         try:
             with self.lock:
                 self.publications = self._load_cache_unlocked()
-                if pub_id in self.publications:
-                    del self.publications[pub_id]
-                    if self._save_cache():
-                        logging.info(f"Publication {pub_id} deleted")
-                        return True
-
-                logging.warning(f"Publication {pub_id} not found for deletion")
-                return False
+                location = self._id_index.get(pub_id)
+                if location:
+                    original_link, service, user_key, idx = location
+                    link_data = self.publications.get(original_link, {})
+                    services = link_data.get("services", {})
+                    users = services.get(service, {})
+                    entries = users.get(user_key, [])
+                    if 0 <= idx < len(entries):
+                        del entries[idx]
+                        if not entries:
+                            del users[user_key]
+                        if not users:
+                            del services[service]
+                        if not services:
+                            del self.publications[original_link]
+                        self._rebuild_index()
+                        if self._save_cache():
+                            logging.info(f"Publication {pub_id} deleted")
+                            deleted = True
+                if not deleted:
+                    logging.warning(f"Publication {pub_id} not found for deletion")
         except Timeout:
             logging.error("Could not acquire lock to delete publication.")
-            return False
+        return deleted
 
     def get_all_publications(self, sort_by="publication_date", reverse=True):
         """
@@ -492,10 +697,10 @@ class PublicationCache:
         Returns:
             list: Sorted list of publications
         """
-        publications = list(self.publications.values())
+        publications = list(self._iter_publications())
 
         try:
-            publications.sort(key=lambda x: x.get(sort_by, ""), reverse=reverse)
+            publications.sort(key=lambda x: x.get(sort_by, "") or "", reverse=reverse)
         except (TypeError, KeyError):
             logging.warning(f"Could not sort by {sort_by}")
 
@@ -510,7 +715,7 @@ class PublicationCache:
         """
         stats = {}
 
-        for pub in self.publications.values():
+        for pub in self._iter_publications():
             service = pub["service"]
             if service not in stats:
                 stats[service] = {
@@ -543,6 +748,7 @@ class PublicationCache:
         if filename is None:
             filename = os.path.join(DATADIR, "publications_export.csv")
 
+        result_path = None
         try:
             with open(filename, "w", newline="", encoding="utf-8") as csvfile:
                 fieldnames = [
@@ -558,16 +764,17 @@ class PublicationCache:
                 writer = csv.DictWriter(csvfile, fieldnames=fieldnames)
 
                 writer.writeheader()
-                for pub in self.publications.values():
+                for pub in self._iter_publications():
                     row = {field: pub.get(field, "") for field in fieldnames}
                     writer.writerow(row)
 
             logging.info(f"Publications exported to {filename}")
-            return filename
+            result_path = filename
 
         except IOError as e:
             logging.error(f"Error exporting to CSV: {e}")
-            return None
+
+        return result_path
 
     def show_info(self):
         """Display information about the cache file and location"""
@@ -747,36 +954,71 @@ class PublicationCache:
 
         try:
             with self.lock:
-                publications = self._load_cache_unlocked().values()
+                self.publications = self._load_cache_unlocked()
 
-                if not publications:
+                if not self.publications:
                     print("No publications to clean")
                     return
 
-                original_count = len(publications)
+                original_count = sum(
+                    len(entries)
+                    for link_data in self.publications.values()
+                    for users in link_data.get("services", {}).values()
+                    for entries in users.values()
+                )
+                cleaned = {}
                 cleaned_count = 0
 
-                # Remove entries without required fields
-                valid_publications = []
-                for pub in publications:
-                    if (
-                        pub.get("title")
-                        and pub.get("original_link")
-                        and pub.get("service")
-                    ):
-                        valid_publications.append(pub)
+                for original_link, link_data in self.publications.items():
+                    title = link_data.get("title")
+                    services = link_data.get("services", {})
+                    if not original_link or not title or not isinstance(services, dict):
+                        entry_total = sum(
+                            len(entries)
+                            for users in (services.values() if isinstance(services, dict) else [])
+                            for entries in users.values()
+                        )
+                        cleaned_count += max(entry_total, 1)
+                        print(f"Removed invalid entry: {original_link or 'unknown'}")
+                        continue
+
+                    valid_services = {}
+                    for service, users in services.items():
+                        if not service or not isinstance(users, dict):
+                            cleaned_count += 1
+                            continue
+                        valid_users = {
+                            user_key: entries
+                            for user_key, entries in users.items()
+                            if isinstance(entries, list) and entries
+                        }
+                        if valid_users:
+                            valid_services[service] = valid_users
+                        else:
+                            cleaned_count += 1
+
+                    if valid_services:
+                        entry = {"title": title, "services": valid_services}
+                        if link_data.get("source_service"):
+                            entry["source_service"] = link_data["source_service"]
+                        cleaned[original_link] = entry
                     else:
                         cleaned_count += 1
-                        print(f"Removed invalid entry: {pub.get('id', 'unknown')}")
 
                 if cleaned_count > 0:
-                    # Update cache with cleaned data
-                    self.publications = {pub["id"]: pub for pub in valid_publications}
+                    self.publications = cleaned
+                    self._rebuild_index()
                     self._save_cache()
 
+                    after_count = sum(
+                        len(entries)
+                        for link_data in self.publications.values()
+                        for users in link_data.get("services", {}).values()
+                        for entries in users.values()
+                    )
                     print(f"✓ Cleaned {cleaned_count} invalid entries")
                     print(f"  Before: {original_count} publications")
-                    print(f"  After: {len(valid_publications)} publications")
+                    print(f"  After: {after_count} publications")
                 else:
                     print("✓ No invalid entries found - cache is clean")
         except Timeout:
