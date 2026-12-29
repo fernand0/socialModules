@@ -1350,7 +1350,7 @@ class Content:
                     cache = PublicationCache()
 
                     # Cache the publication
-                    user = self.getUser() or self.getNick()
+                    user = self.getCacheUser()
                     source_service_name = api.getService().lower() if api else None
                     pub_id = cache.add_publication(
                         title=pub_title,
@@ -1397,6 +1397,10 @@ class Content:
             res_dict['error_message'] = f"Exception during publication caching: {str(e)}"
 
         return res_dict
+
+    def getCacheUser(self):
+        """Return the user identifier to record in PublicationCache."""
+        return self.getUser() or self.getNick()
 
     def _extract_response_link_from_reply(self, reply, service):
         """

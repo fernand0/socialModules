@@ -464,3 +464,27 @@ def test_extract_response_link_from_res_dict():
         content._extract_response_link_from_reply(res_with_raw_only, "mastodon")
         == "https://mastodon.social/@fernand0/999"
     )
+
+
+def test_module_cache_get_cache_user_distinguishes_destinations():
+    from socialModules.moduleCache import moduleCache
+
+    class DummyDst:
+        def __init__(self, service, user):
+            self._service = service
+            self._user = user
+
+        def getService(self):
+            return self._service
+
+        def getUser(self):
+            return self._user
+
+        def getNick(self):
+            return ""
+
+    cache_mod = moduleCache()
+    cache_mod.user = "http://fernand0-errbot.slack.com/"
+    cache_mod.apiDst = DummyDst("Mastodon", "@fernand0@mastodon.social")
+
+    assert cache_mod.getCacheUser() == "mastodon:@fernand0@mastodon.social"

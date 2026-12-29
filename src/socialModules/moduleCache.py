@@ -41,6 +41,16 @@ class moduleCache(Content):  # ,Queue):
     def getUser(self):
         return self.user
 
+    def getCacheUser(self):
+        """Return destination service and user so cache entries are distinguishable."""
+        cache_user = self.getUser() or self.getNick()
+        if hasattr(self, "apiDst") and self.apiDst:
+            dst_service = (self.apiDst.getService() or "").lower()
+            dst_user = self.apiDst.getUser() or self.apiDst.getNick() or ""
+            if dst_service or dst_user:
+                cache_user = f"{dst_service}:{dst_user}" if dst_user else dst_service
+        return cache_user
+
     def getProfileR(self, rule):
         msgLog = f"{self.indent} getProfileR {rule}"
         logMsg(msgLog, 2, False)
